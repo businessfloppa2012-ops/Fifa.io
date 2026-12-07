@@ -175,11 +175,11 @@ export class Match {
     }
     const owner=this.players[this.ball.owner];
     if (owner) {this.stats[owner.team].poss+=STEP;this.held+=STEP;}
-    let nearest = ([0,1] as Side[]).map(team => this.closest(team,this.ball)?.id);
+    const nearest = ([0,1] as Side[]).map(team =>
+      this.closest(team,this.ball,false,this.human[team] && commands[team].bits&buttons.press ? this.selected[team] : -1)?.id);
     for (const team of [0,1] as const) {
       if (!this.human[team]) continue;
       const c=commands[team], rising=c.bits & ~this.previous[team];
-      if (c.x || c.y || rising) this.activeTicks[team]++;
       if (rising & buttons.tactics) this.plans[team]=tactics[(tactics.indexOf(this.plans[team])+1)%tactics.length];
       if (rising & buttons.switch) {
         const next=this.closest(team,this.ball,true,this.selected[team]);
@@ -188,6 +188,8 @@ export class Match {
       if (this.players[this.selected[team]]?.out) this.selected[team]=nearest[team] ?? team*11;
       const p=this.players[this.selected[team]];
       this.humanControl(p,c,rising);
+      if (rising || ((c.x || c.y) &&
+        (Math.abs(clamp(p.x+p.vx*STEP,5,FIELD.w-5)-p.x)+Math.abs(clamp(p.y+p.vy*STEP,5,FIELD.h-5)-p.y)>.25))) this.activeTicks[team]++;
     }
     for (const p of this.players) {
       if (p.out) continue;
@@ -231,11 +233,20 @@ export class Match {
       return;
     }
     if (rising & buttons.skill && p.cooldown<=0 && p.stamina>=9) {
-      this.act(p,'skill',.36);p.stamina-=9;p.cooldown=.7;
       if (c.bits&buttons.sprint && p.card.stars>=4) {
+        p.stamina-=13;p.cooldown=1;
         this.kick(p,{x:p.dx,y:p.dy},185,137,0,.24);
+        if(this.config.practice)this.event('Rainbow flick',p.team,p);
         return;
       }
+      const quick=p.card.ability==='Quick Feet';
+      const roll=Boolean(c.bits&buttons.close);
+      this.act(p,'skill',roll?.25:.36);p.stamina-=roll?7:9;p.cooldown=quick?.58:.7;
+      if(roll){
+        const direction = c.y<0?-1:1;
+        p.vx=-p.dy*149*direction;p.vy=p.dx*149*direction;
+      }
+      if(this.config.practice)this.event(roll?'Ball roll':'Stepover',p.team,p);
     }
     if (rising & buttons.through) {
       this.strike(p,c.bits&buttons.sprint?'lob':'through',.55,c);return;
@@ -333,7 +344,9 @@ export class Match {
       const target={x:goal.x+sign*52,y:MID.y+aim.y*(kind==='chip'?47:86)+tag*clamp(Math.abs(aim.y)*24,0,20)};
       const assisted=(this.config.assist || !this.human[p.team]) && (aim.x*sign>=0 || Math.abs(aim.y)<.4);
       const v=assisted ? unit(delta(p,target)) : aim;
-      const error=(this.random()-.5)*(.30-attr.SHO*.002+under*.32+Math.max(0,power-.83)*.28);
+      const weakSide=Math.abs(aim.y)>.32 && ((aim.y>0)===(p.card.foot==='L'));
+      const footError=weakSide?(5-p.card.weakFoot)*.023:0;
+      const error=(this.random()-.5)*(.30-attr.SHO*.002+under*.32+Math.max(0,power-.83)*.28+footError);
       const direction=unit({x:v.x-v.y*error,y:v.y+v.x*error});
       const predicted=p.y+(goal.x-p.x)*direction.y/(direction.x || .0001);
       const on=direction.x*sign>0 && Math.abs(predicted-MID.y)<FIELD.mouth/2;
@@ -355,7 +368,8 @@ export class Match {
       if (q>quality) {quality=q;best=mate;}
     }
     const receiver=(this.config.assist||!this.human[p.team]) && quality>.1 ? best : undefined;
-    const end=receiver ? {x:receiver.x+receiver.vx*.28+(through?48*sign:0),y:receiver.y+receiver.vy*.28} :
+    const vision=p.card.ability==='Visionary'?.43:.28;
+    const end=receiver ? {x:receiver.x+receiver.vx*vision+(through?48*sign:0),y:receiver.y+receiver.vy*vision} :
       {x:p.x+aim.x*range,y:p.y+aim.y*range};
     const v=unit(delta(p,end)), error=(this.random()-.5)*(.19-attr.PAS*.0014+under*.11);
     const defenders=this.players.filter(x=>x.team!==p.team&&!x.out).map(x=>x.x*sign).sort((a,b)=>b-a);
@@ -427,7 +441,7 @@ export class Match {
     }
     if(b.owner!==-1 || b.lock>0 || b.z>34) return;
     const speed=Math.hypot(b.vx,b.vy);
-    const touch=this.players.find(p=>!p.out && dist(p,b)<(p.role==='GK' ? 23+p.card.attributes.DEF*.07 : 9+p.card.attributes.DRI*.065) &&
+    const touch=this.players.find(p=>!p.out && dist(p,b)<(p.role==='GK' ? 21+p.card.attributes.DEF*.07+(p.card.ability==='Reflex Master'?3:0) : 9+p.card.attributes.DRI*.065) &&
       (p.role==='GK' || b.z<15) && !(p.id===b.last && p.cooldown>.05));
     if (!touch) return;
     if(touch.role==='GK' || speed<435+touch.card.attributes.DRI*2.1 || this.pass?.team===touch.team) {

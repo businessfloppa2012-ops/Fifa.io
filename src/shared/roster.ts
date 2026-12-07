@@ -1,3 +1,5 @@
+import authorized from './authorized-roster.json' with {type:'json'};
+
 export type Position = 'GK' | 'CB' | 'FB' | 'CM' | 'WG' | 'ST';
 export type Rarity = 'Common' | 'Uncommon' | 'Rare' | 'Elite' | 'Legendary' | 'Mythic' | 'Icon' | 'Immortal';
 export type Attribute = 'PAC' | 'SHO' | 'PAS' | 'DRI' | 'DEF' | 'PHY';
@@ -29,7 +31,7 @@ const profiles: Record<Position, number[]> = {
   CM:[0,1,9,7,-1,-3], WG:[11,3,2,9,-19,-5], ST:[6,10,-4,1,-22,5],
 };
 const abilities: Record<Position,string> = {GK:'Reflex Master',CB:'Interceptor',FB:'Relentless',CM:'Visionary',WG:'Quick Feet',ST:'Power Finisher'};
-export const roster: Card[] = Array.from({length:260}, (_,i) => {
+const fictional: Card[] = Array.from({length:260}, (_,i) => {
   const slot = Math.floor(i / regions.length);
   const [country,club,league,given,family] = regions[i % regions.length];
   const position = positions[slot % positions.length];
@@ -45,6 +47,7 @@ export const roster: Card[] = Array.from({length:260}, (_,i) => {
     overall,rarity,edition:overall>=92?'Aurora Series':overall>=87?'Club Hero':overall>=82?'Rising Star':'Base',
     ability:abilities[position],attributes:ratings,look:i,source:'Football.io original fictional roster'};
 });
+export const roster: Card[] = [...fictional,...authorized as Card[]];
 export const byId = new Map(roster.map(card => [card.id,card]));
 export const formations = {
   '4-3-3':['GK','FB','CB','CB','FB','CM','CM','CM','WG','ST','WG'],
@@ -59,9 +62,14 @@ export type Tactic = typeof tactics[number];
 
 export function autoLineup(cards: Card[], formation: Formation = '4-3-3'): Card[] {
   const unused = [...cards];
+  const used = new Set<string>();
   return formations[formation].flatMap(position => {
     unused.sort((a,b) => fit(b,position) - fit(a,position));
-    return unused.splice(0,1);
+    const index=unused.findIndex(card=>!used.has(card.playerId));
+    if(index<0)return [];
+    const [card]=unused.splice(index,1);
+    used.add(card.playerId);
+    return [card];
   });
 }
 function fit(card: Card, role: Position) {
@@ -73,7 +81,7 @@ export function chemistry(cards: Card[], formation: Formation) {
     Number(cards.some(other => other !== card && other.club === card.club)) +
     Number(cards.some(other => other !== card && (other.country === card.country || other.league === card.league))));
 }
-export const starter = autoLineup(roster.filter(card => card.overall >= 66 && card.overall <= 74)).map(card => card.id);
+export const starter = autoLineup(fictional.filter(card => card.overall >= 66 && card.overall <= 74)).map(card => card.id);
 export const clubs = [
   {name:'Northstar FC', short:'NTH', main:'#62edc5', shade:'#157c80', shorts:'#153338'},
   {name:'Crimson City', short:'CRC', main:'#ff688c', shade:'#972e68', shorts:'#3b1b47'},

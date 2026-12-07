@@ -1,0 +1,551 @@
+import '@fontsource-variable/inter';
+import '@fontsource/barlow-condensed/latin-600.css';
+import '@fontsource/barlow-condensed/latin-700.css';
+import '@fontsource/barlow-condensed/latin-800.css';
+import '@fontsource/barlow-condensed/latin-900.css';
+import './style.css';
+import {io} from 'socket.io-client';
+import {defaultConfig,defaultSheet,shape} from '../shared/match.ts';
+import type {Config,Side} from '../shared/match.ts';
+import {unpackState} from '../shared/wire.ts';
+import type {WireState} from '../shared/wire.ts';
+import {attributes,autoLineup,byId,chemistry,formations,rarities,roster,starter,tactics} from '../shared/roster.ts';
+import type {Card,Formation,Tactic} from '../shared/roster.ts';
+import {division,objectives,packs,price} from '../shared/economy.ts';
+import type {Profile} from '../shared/economy.ts';
+import {Sound} from './audio.ts';
+import {MatchScreen} from './game.ts';
+import type {Settings} from './game.ts';
+import {bindings} from './input.ts';
+import {portrait} from './render.ts';
+import {btn,coins,esc,field,icon,matchOptions,mode,modes,nav,option,playerCard,section} from './ui.ts';
+
+const app=document.querySelector<HTMLElement>('#app')!;
+const modal=document.createElement('dialog');
+modal.className='modal';document.body.append(modal);
+const toaster=document.createElement('div');toaster.className='toast-stack';toaster.setAttribute('aria-live','polite');document.body.append(toaster);
+const stored=<T>(key:string,fallback:T):T=>{try{return JSON.parse(localStorage.getItem(key)??'null')??fallback;}catch{return fallback;}};
+const defaults:Settings={zoom:100,motion:!matchMedia('(prefers-reduced-motion: reduce)').matches,contrast:false,quality:'High',
+  volume:45,touch:100,opacity:80,sensitivity:100,fps:60,assist:true,keys:{...bindings}};
+const saved=stored('football-settings',defaults);
+const settings={...defaults,...saved,keys:{...bindings,...saved.keys}};
+let selectedStadium=stored<Config['stadium']>('football-stadium','Night Park');
+let setup:Config={...defaultConfig,stadium:selectedStadium};
+let screen=new URL(location.href).searchParams.has('room')?'online':'play',drawer=false;
+let capabilities={online:false,progression:false,ranked:false,version:'0.1.0'};
+let service:'checking'|'up'|'down'='checking';
+let profile:Profile|null=null;
+let squad={name:'First XI',...defaultSheet,ids:[...starter]};
+let game:MatchScreen|undefined;
+let editSlot=-1;
+let compare:string|undefined;
+let leaders:{username:string;rating:number;best:number}[]=[];
+let leaderError='';
+let lobby:{code:string;mode:string;players:{name:string;ready:boolean;connected:boolean;formation:string}[];started:boolean;finished:boolean}|undefined;
+let seat:{code:string;side:Side|null;token?:string;mode:string}|undefined;
+let queued='';
+let returning=false;
+let buying=false;
+let filter={search:'',position:'',rarity:'',nation:'',league:'',sort:'rating',page:0};
+const sound=new Sound();sound.volume=settings.volume/100;
+const socket=io({autoConnect:false,transports:['websocket','polling'],timeout:8000});
+
+function setProfile(value:Profile|null,resetSquad=true){
+  profile=value;
+  if(resetSquad)squad=value?{...value.squad,ids:[...value.squad.ids]}:{name:'First XI',...defaultSheet,ids:[...starter]};
+}
+function toast(message:string,error=false){
+  const n=document.createElement('div');n.className='toast'+(error?' error':'');n.textContent=message;
+  toaster.append(n);setTimeout(()=>n.remove(),4300);
+}
+async function api<T>(path:string,body?:Record<string,unknown>):Promise<T>{
+  const res=await fetch('/api/'+path,body===undefined?undefined:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  const payload=await res.json().catch(()=>({error:'Football.io server is unavailable.'}));
+  if(!res.ok)throw new Error(payload.error??'Request could not be completed.');
+  return payload as T;
+}
+async function fresh(reset=false){
+  const r=await api<{profile:Profile|null}>('me');setProfile(r.profile,reset);
+  if(!game && !modal.open)render();
+}
+const mayProgress=()=>capabilities.progression && Boolean(profile);
+function onlineEvent(event:string,data:Record<string,unknown>={}){
+  return new Promise<Record<string,unknown>>(async(resolve,reject)=>{
+    if(!socket.connected){
+      const connected=await new Promise<boolean>(done=>{
+        const timer=setTimeout(()=>{socket.off('connect',ready);done(false);},9500);
+        function ready(){clearTimeout(timer);done(true);}
+        socket.once('connect',ready);socket.connect();
+      });
+      if(!connected)return reject(new Error('Online service is unavailable. Try again shortly.'));
+    }
+    socket.timeout(9000).emit(event,data,(err:Error|undefined,result:Record<string,unknown>)=>{
+      if(err||result?.error)reject(new Error(String(result?.error??'The connection timed out.')));else resolve(result);
+    });
+  });
+}
+function forgetSeat(){
+  seat=undefined;lobby=undefined;queued='';returning=false;sessionStorage.removeItem('football-seat');
+}
+socket.on('seat',info=>{
+  seat=info;queued='';returning=false;
+  if(info.token)sessionStorage.setItem('football-seat',JSON.stringify({code:info.code,token:info.token}));
+});
+socket.on('lobby',state=>{
+  lobby=state;
+  game?.connection(state.players.some((p:{connected:boolean})=>!p.connected)&&!state.finished?'Waiting for opponent to reconnect…':'');
+  if(!game && screen==='online')render();
+});
+socket.on('state',(packet:WireState)=>{
+  if(!seat)return;
+  const state=unpackState(packet);
+  if(!game && returning && state.phase==='Full-time')return;
+  if(!game){
+    const current=seat;
+    const name:{[k:string]:string}={private:'Private match',casual:'Casual match',ranked:'Ranked Rivals',solo:'Play for Club'};
+    game=new MatchScreen(settings,sound,()=>{
+      game=undefined;returning=current.mode==='private'&&Boolean(lobby?.finished);
+      if(!returning && current.mode!=='solo')forgetSeat();
+      if(current.mode==='solo')forgetSeat();
+      navigate(current.mode==='solo'?'play':'online');
+    },state.config,undefined,{side:current.side,label:current.side===null?'Spectating':name[current.mode],
+      send:input=>{if(socket.connected)socket.emit('input',input);},
+      leave:()=>{socket.emit('leave',{});forgetSeat();}});
+    sound.play('Kickoff');
+  }
+  game.update(state);
+});
+socket.on('disconnect',()=>{
+  game?.connection('Reconnecting to the match…');
+  if(queued&&!seat){queued='';if(!game)render();}
+});
+socket.on('connect',()=>{
+  const ticket=sessionStorage.getItem('football-seat');
+  if(!ticket)return;
+  let entry:Record<string,unknown>;
+  try{entry=JSON.parse(ticket);}catch{return;}
+  void onlineEvent('resume',entry).then(()=>game?.connection('')).catch(e=>{forgetSeat();game?.destroy();game=undefined;toast(e.message,true);render();});
+});
+socket.on('ended',(message:string)=>{
+  const hadRoom=Boolean(seat||queued||game);forgetSeat();
+  if(game){game.destroy();game=undefined;}
+  if(hadRoom){toast(message);render();}
+});
+socket.on('recorded',async()=>{
+  const previous=profile;
+  try{
+    await fresh();
+    const change=(profile?.xp??0)-(previous?.xp??0),money=(profile?.coins??0)-(previous?.coins??0);
+    game?.rewards(change>0?'Club reward · +'+money+' coins · +'+change+' XP':'This match did not meet the activity requirement for rewards.');
+  }catch{game?.rewards('Check match history for your reward.');}
+});
+socket.on('record-failed',()=>game?.rewards('The server could not save this result.'));
+setInterval(()=>{
+  if(!game||!socket.connected||!seat)return;
+  const start=performance.now();
+  socket.timeout(3000).emit('ping-time',{},(err:Error|undefined)=>{if(!err)game?.latency(performance.now()-start);});
+},3500);
+
+function hydrate(){
+  document.querySelectorAll<HTMLCanvasElement>('canvas[data-portrait]').forEach(el=>portrait(el,Number(el.dataset.portrait)));
+}
+function render(){
+  document.body.classList.toggle('reduced',!settings.motion);
+  document.body.classList.toggle('contrast',settings.contrast);
+  const name=profile?.guest?'Guest Club':profile?.username??'Guest';
+  const current=nav.flatMap(group=>group.items).find(item=>item[0]===screen)?.[1]??'Profile';
+  app.innerHTML=`<div class="shell">
+    <aside class="sidebar ${drawer?'open':''}">
+      <button class="brand" data-act="nav:play" aria-label="Football.io clubhouse"><img src="/art/mark.svg" width="35" height="35" alt=""><span>FOOTBALL<em>.IO</em></span></button>
+      <nav aria-label="Main menu">${nav.map(g=>`<div class="nav-group"><span>${g.group}</span>${g.items.map(([id,label,i])=>`<button class="nav-item ${screen===id?'active':''}" ${screen===id?'aria-current="page"':''} data-act="nav:${id}">${icon(i,18)} <span>${label}</span></button>`).join('')}</div>`).join('')}</nav>
+      <div class="build"><span></span> Football.io · v${esc(capabilities.version)}</div>
+    </aside>
+    ${drawer?'<button class="scrim" data-act="drawer" aria-label="Close navigation"></button>':''}
+    <header class="topbar">
+      <button class="top-menu icon-btn" data-act="drawer" aria-label="Open navigation">${icon('menu')}</button>
+      <div class="breadcrumb"><span>CLUBHOUSE</span>${icon('chevron',14)}<strong>${esc(current)}</strong></div>
+      <div class="account-bar"><button class="wallet" data-act="nav:packs" aria-label="Club coins">${icon('coin',17)}<strong>${profile?coins(profile.coins):'—'}</strong></button><button class="account" data-act="nav:profile"><span class="avatar">${icon('user',16)}</span><span><strong>${esc(name)}</strong><small>${profile?'Level '+(1+Math.floor(profile.xp/350)):'Club profile'}</small></span>${icon('chevron',15)}</button></div>
+    </header>
+    <main class="content" id="content">${view()}</main>
+  </div>`;
+  hydrate();
+}
+function navigate(to:string){
+  if(to!==screen)filter={search:'',position:'',rarity:'',nation:'',league:'',sort:'rating',page:0};
+  screen=to;drawer=false;render();window.scrollTo({top:0,behavior:'instant'});
+  if(to==='leaderboard'&&capabilities.progression)void loadLeaders();
+}
+function callout(title:string,text:string,action=''){
+  return `<div class="callout"><div class="mode-icon">${icon('shirt',21)}</div><div><strong>${title}</strong><p>${text}</p></div>${action}</div>`;
+}
+function progression(){
+  if(mayProgress())return '';
+  if(!capabilities.progression)return callout('Club progression unavailable','Kickoff, Practice Arena and unranked online play are available.');
+  return callout('Start your club','Get a starting XI and 5,000 coins with a free guest club.',btn('Create guest club','guest','primary','shirt'));
+}
+function view():string{
+  switch(screen){
+    case 'play':return modes();
+    case 'online':return onlineView();
+    case 'squad':return squadView();
+    case 'collection':return collectionView(false);
+    case 'recruit':return collectionView(true);
+    case 'packs':return packView();
+    case 'objectives':return objectiveView();
+    case 'leaderboard':return leaderboardView();
+    case 'profile':return profileView();
+    case 'settings':return settingsView();
+    case 'shop':return shopView();
+    case 'credits':return section('Credits','An independent football game.')+`<article class="panel prose"><h2>Football.io</h2><p>Created and owned by Ryan Edwards.</p><h3>Artwork and audio</h3><p>Football.io uses original fictional clubs, procedural match sprites and card portraits, synthesized sound effects, and original stadium art generated for the game.</p><h3>Technology</h3><p>TypeScript, Canvas 2D, Vite, Express, Socket.IO and libSQL. Inter and Barlow Condensed are distributed under the SIL Open Font License.</p><p>Football.io is an independent project and has no affiliation with FIFA, EA Sports, or any real-world club or player.</p></article>`;
+    default:return modes();
+  }
+}
+function onlineView(){
+  const invite=new URL(location.href).searchParams.get('room')??'';
+  const code=lobby?.code??'';
+  return section('Online Play','Find an opponent or share a private pitch.',`<div class="status ${service}"><i></i> ${service==='up'?'Service online':service==='down'?'Service unavailable':'Connecting'}</div>`)+
+  (lobby?`<div class="panel lobby"><span class="eyebrow">PRIVATE ROOM</span><h2>Room ${code}</h2><div class="row">${btn('Copy invite link','invite','secondary','copy')}${btn('Leave room','leave-online','secondary')}</div>
+    <div class="lobby-seats">${[0,1].map(i=>{const p=lobby?.players[i];return `<div><span class="avatar">${icon('user',16)}</span><div><strong>${p?esc(p.name):'Open seat'}</strong><small>${p?esc(p.formation):'Invite a friend'}</small></div><span class="seat-status">${p?(p.connected?(p.ready?'Ready':'Waiting'):'Reconnecting'):'Open'}</span></div>`;}).join('')}</div>
+    ${seat?.side!==null?btn(lobby.players[seat?.side??0]?.ready?'Unready':lobby.finished?'Ready for rematch':'Ready up','ready-online','primary','check'):''}</div>`:
+  queued?`<div class="panel queue"><span class="spinner"></span><h2>Searching for an opponent</h2><p>${esc(queued)}</p>${btn('Cancel search','leave-online')}</div>`:
+  `<div class="mode-grid online-grid">
+    ${mode('casual','Casual Match','Find an opponent for an unranked match.','globe','cyan','queue:casual')}
+    ${mode('ranked','Ranked Rivals','Play Classic rules and climb the divisions.','trophy','violet','queue:ranked')}
+    ${mode('private','Private Match','Create a room and share the invite code.','lock','lime','setup:private')}
+  </div>
+  <section class="panel join-box"><div><h2>Join a private room</h2><p>Enter the six-character code from your invite.</p></div><form data-form="join" class="row"><label class="sr-only" for="room-code">Room code</label><input id="room-code" name="code" placeholder="ROOM CODE" value="${esc(invite.slice(0,6))}" required minlength="6" maxlength="6" pattern="[A-Fa-f0-9]{6}" autocomplete="off">
+  <button class="btn primary" type="submit">Join room</button><button class="btn secondary" type="submit" name="watch" value="yes">Spectate</button></form></section>`);
+}
+function squadView(){
+  const cards=squad.ids.map(id=>byId.get(id)!);
+  const links=chemistry(cards,squad.formation);
+  return section('My Squad','Choose your starting XI, formation and tactics.',btn('Save squad','save-squad','primary','check'))+progression()+`<div class="squad-layout">
+  <div class="panel squad-field"><div class="pitch-box"><div class="pitch-line"></div><div class="pitch-circle"></div>
+  ${shape(squad.formation).map((pos,i)=>`<button class="squad-slot" draggable="true" style="--sx:${9+pos.y*82}%;--sy:${92-pos.x*95}%" data-slot="${i}" data-act="slot:${i}" aria-label="Change ${esc(cards[i].name)}"><b>${cards[i].overall}</b><small>${formations[squad.formation][i]}</small><span>${esc(cards[i].name.split(' ').slice(-1)[0])}</span></button>`).join('')}
+  </div></div>
+  <aside class="panel squad-tools"><h2>Squad settings</h2><div class="form-grid">
+  ${field('Squad name',`<input id="squad-name" maxlength="24" value="${esc(squad.name)}">`)}
+  ${field('Formation',`<select id="formation">${Object.keys(formations).map(f=>option(f,f,squad.formation)).join('')}</select>`)}
+  ${field('Tactic',`<select id="squad-tactic">${tactics.map(t=>option(t,t,squad.tactic)).join('')}</select>`)}
+  </div><div class="squad-metrics"><div><span>Rating</span><strong>${Math.round(cards.reduce((sum,c)=>sum+c.overall,0)/11)}</strong></div><div><span>Chemistry</span><strong>${links.reduce((sum,c)=>sum+c,0)}/33</strong></div></div>
+  <p>Each player earns up to three chemistry points for their preferred position, a club link and a shared league or country.</p>
+  ${btn('Auto-select XI','auto-squad','secondary','bolt')}
+  ${mayProgress()?btn('Play for Club','setup:solo','primary','play'):''}
+  </aside></div>`;
+}
+function owned(){return profile?Object.keys(profile.inventory).map(id=>byId.get(id)).filter((c):c is Card=>!!c):starter.map(id=>byId.get(id)!);}
+function collectionView(recruit:boolean){
+  return section(recruit?'Recruitment':'Collection',recruit?'Sign specific footballers with earned club coins.':'Browse your cards and inspect each player’s attributes.')+progression()+`<div class="filters">
+    ${field('Search',`<input id="card-search" placeholder="Player or club" value="${esc(filter.search)}">`)}
+    ${field('Position',`<select data-filter="position">${option('','All positions',filter.position)}${['GK','CB','FB','CM','WG','ST'].map(x=>option(x,x,filter.position)).join('')}</select>`)}
+    ${field('Rarity',`<select data-filter="rarity">${option('','All rarities',filter.rarity)}${rarities.map(x=>option(x,x,filter.rarity)).join('')}</select>`)}
+    ${recruit?field('Nationality',`<select data-filter="nation">${option('','All countries',filter.nation)}${[...new Set(roster.map(c=>c.country))].sort().map(x=>option(x,x,filter.nation)).join('')}</select>`):''}
+    ${recruit?field('League',`<select data-filter="league">${option('','All leagues',filter.league)}${[...new Set(roster.map(c=>c.league))].sort().map(x=>option(x,x,filter.league)).join('')}</select>`):''}
+    ${field('Sort by',`<select data-filter="sort">${option('rating','Overall',filter.sort)}${option('name','Name',filter.sort)}${option('price','Price (low to high)',filter.sort)}${attributes.map(x=>option(x,x,filter.sort)).join('')}</select>`)}
+    </div><div id="card-results">${cardResults(recruit)}</div>`;
+}
+function cardResults(recruit:boolean){
+  const q=filter.search.trim().toLowerCase();
+  const cards=(recruit?roster:owned()).filter(c=>(!filter.position||c.position===filter.position)&&(!filter.rarity||c.rarity===filter.rarity)&&
+    (!filter.nation||c.country===filter.nation)&&(!filter.league||c.league===filter.league)&&(!q||(c.name+' '+c.club+' '+c.country).toLowerCase().includes(q)))
+    .sort((a,b)=>filter.sort==='name'?a.name.localeCompare(b.name):filter.sort==='price'?price(a.rarity)-price(b.rarity):attributes.includes(filter.sort as keyof Card['attributes'])?b.attributes[filter.sort as keyof Card['attributes']]-a.attributes[filter.sort as keyof Card['attributes']]:b.overall-a.overall);
+  const start=filter.page*18;
+  return `<div class="result-line"><span>${cards.length} footballers</span>${compare?'<span>Choose a second card to compare.</span>':''}</div>
+  ${cards.length?`<div class="card-grid">${cards.slice(start,start+18).map(c=>`<div>${playerCard(c,profile?.inventory[c.id])}${recruit?`<div class="card-cost">${icon('coin',15)} ${coins(price(c.rarity))}</div>`:''}</div>`).join('')}</div>`:'<div class="panel empty">No footballers match those filters.</div>'}
+  ${cards.length>18?`<div class="paginate"><button class="btn secondary" data-act="page:-1" ${filter.page===0?'disabled':''}>Previous</button><span>${filter.page+1} / ${Math.ceil(cards.length/18)}</span><button class="btn secondary" data-act="page:1" ${start+18>=cards.length?'disabled':''}>Next</button></div>`:''}`;
+}
+function packView(){
+  return section('Packs','See the odds before you open a pack with earned coins.')+progression()+`<div class="pack-grid">${packs.map(p=>`<article class="panel pack-panel ${p.theme}"><div class="pack-graphic"><div class="pack-box">${icon('pack',50)}<span>FOOTBALL.IO</span></div></div><div class="pack-info"><h2>${p.name}</h2><p>${p.count} footballer cards per pack</p><details><summary>Per-card probabilities</summary><div class="pack-odds">${p.odds.map((chance,i)=>chance?`<span>${rarities[i]} <b>${chance}%</b></span>`:'').join('')}</div></details>
+  ${btn(coins(p.price),'confirm-pack:'+p.id,'primary','coin')}</div></article>`).join('')}</div>`;
+}
+function objectiveView(){
+  return section('Objectives','Earn coins and XP by playing and growing your collection.')+progression()+`<div class="objective-list">${objectives.map(o=>{
+    const value=profile?.[o.metric]??0, claimed=profile?.claims.includes(o.id);
+    return `<article class="panel objective"><div class="mode-icon lime">${icon('target',23)}</div><div><h3>${o.title}</h3><p>${o.detail}</p><div class="progress"><i style="width:${Math.min(100,value/o.goal*100)}%"></i></div></div><div><b>${coins(o.reward)} coins</b><small>${Math.min(value,o.goal)} / ${o.goal}</small></div><button class="btn ${value>=o.goal&&!claimed?'primary':'secondary'}" data-act="claim:${o.id}" ${value<o.goal||claimed?'disabled':''}>${claimed?'Claimed':'Claim'}</button></article>`;
+  }).join('')}</div>`;
+}
+async function loadLeaders(){
+  try{leaders=(await api<{entries:typeof leaders}>('leaderboard')).entries;leaderError='';}catch(e){leaderError=(e as Error).message;}
+  if(screen==='leaderboard'&&!game)render();
+}
+function leaderboardView(){
+  return section('Leaderboards','Global Ranked Rivals standings.')+`<div class="panel table-box"><table><thead><tr><th>Place</th><th>Player</th><th>Division</th><th>Rating</th><th>Best</th></tr></thead><tbody>${leaders.map((l,i)=>`<tr><td>${i+1}</td><td>${esc(l.username)}</td><td>${division(l.rating)}</td><td>${l.rating}</td><td>${l.best}</td></tr>`).join('')}</tbody></table>${leaders.length?'':`<p class="empty">${esc(leaderError||(!capabilities.progression?'Ranked play requires a configured account database.':'No ranked results yet. Play Ranked Rivals to earn your place.'))}</p>`}</div>`;
+}
+function profileView(){
+  const name=profile?.guest?'Guest Club':profile?.username??'Guest';
+  const heading=section('Profile','Manage your account and review your match history.',profile&&!profile.guest?btn('Sign out','logout'):'');
+  if(!profile)return heading+progression()+(capabilities.progression?`<div class="panel prose"><h2>Have an account?</h2><div class="row">${btn('Sign in','auth:login','primary','user')}${btn('Create account','auth:register')}</div></div>`:'');
+  return heading+`<div class="panel profile-card"><span class="avatar large">${icon('user',30)}</span><div><h2>${esc(name)}</h2><p>Level ${1+Math.floor(profile.xp/350)} · ${profile.xp} XP · ${division(profile.rating)} ${profile.rating}</p></div>${profile.guest?btn('Secure this club','auth:register','primary','lock'):''}</div>
+  <div class="profile-metrics">${[['Played',profile.played],['Wins',profile.wins],['Draws',profile.draws],['Goals',profile.goals],['Collection',profile.collected+' / '+roster.length],['Personal best',profile.best]].map(([k,v])=>`<div class="panel"><span>${k}</span><strong>${v}</strong></div>`).join('')}</div>
+  <div class="panel table-box"><h2>Match history</h2>${profile.history.length?`<table><thead><tr><th>Mode</th><th>Score</th><th>Coins</th><th>XP</th><th>Rating</th></tr></thead><tbody>${profile.history.map(m=>`<tr><td>${m.mode==='solo'?'Play for Club':'Ranked Rivals'}</td><td>${m.for} – ${m.against}</td><td>+${m.coins}</td><td>+${m.xp}</td><td>${m.rating||'–'}</td></tr>`).join('')}</tbody></table>`:'<p class="empty">Eligible matches will appear here.</p>'}</div>`;
+}
+function settingsView(){
+  const range=(key:string,value:number,min:number,max:number)=>`<input type="range" data-setting="${key}" value="${value}" min="${min}" max="${max}"><output>${value}%</output>`;
+  return section('Settings','Customize the match display, input and audio.')+`<div class="settings-grid">
+  <section class="panel"><h2>Display</h2><div class="form-grid">
+  ${field('Graphics quality',`<select data-setting="quality">${option('High','High',settings.quality)}${option('Low','Low',settings.quality)}</select>`)}
+  ${field('Frame-rate limit',`<select data-setting="fps">${option(60,'60 FPS',settings.fps)}${option(30,'30 FPS',settings.fps)}</select>`)}
+  ${field('Camera zoom',range('zoom',settings.zoom,90,125))}
+  ${field('Audio volume',range('volume',settings.volume,0,100))}
+  ${field('Motion effects',`<select data-setting="motion">${option(String(true),'Enabled',String(settings.motion))}${option(String(false),'Reduced',String(settings.motion))}</select>`)}
+  ${field('Team visibility',`<select data-setting="contrast">${option(String(false),'Club kit colors',String(settings.contrast))}${option(String(true),'High contrast',String(settings.contrast))}</select>`)}
+  </div></section><section class="panel"><h2>Input</h2><div class="form-grid">
+  ${field('Touch button size',range('touch',settings.touch,80,120))}
+  ${field('Touch opacity',range('opacity',settings.opacity,45,100))}
+  ${field('Controller sensitivity',range('sensitivity',settings.sensitivity,50,150))}
+  ${field('Aim assistance',`<select data-setting="assist">${option(String(true),'Assisted',String(settings.assist))}${option(String(false),'Manual',String(settings.assist))}</select>`)}
+  </div><p>Standard gamepads use the left stick, A to pass, B to shoot, X to cross and Y for through balls.</p></section></div>
+  <section class="panel controls-panel"><div class="section-line"><h2>Keyboard bindings</h2>${btn('Reset bindings','reset-keys')}</div><div class="bindings">${Object.entries(settings.keys).map(([k,v])=>`<button class="keybind" data-act="bind:${k}"><span>${k==='shot'?'Shoot':k==='switch'?'Switch player':k}</span><kbd>${esc(v.replace('Key','').replace('Left',''))}</kbd></button>`).join('')}</div></section>`;
+}
+function shopView(){
+  return section('Shop','Preview and select your home stadium.')+`<div class="mode-grid">
+  ${mode('night','Night Park','Cool floodlights and a teal pitch.','home','cyan','stadium:Night Park')}
+  ${mode('sunset','Sunset Bowl','Warm lighting and a classic grass finish.','home','lime','stadium:Sunset Bowl')}
+  ${mode('packs','Footballer Packs','Browse packs with disclosed coin prices and odds.','pack','violet','nav:packs')}
+  </div><div class="panel prose"><h2>Selected stadium</h2><p>${esc(selectedStadium)}</p>${btn('Preview on the pitch','practice','primary','play')}</div>`;
+}
+function show(title:string,body:string,wide=false){
+  modal.classList.toggle('wide',wide);
+  modal.innerHTML=`<div class="modal-top"><h2>${esc(title)}</h2><button class="icon-btn" data-act="modal-close" aria-label="Close dialog">${icon('close')}</button></div>${body}`;
+  if(!modal.open)modal.showModal();
+  hydrate();
+}
+function closeModal(){if(modal.open)modal.close();editSlot=-1;}
+function cardDetail(id:string){
+  const c=byId.get(id);if(!c)return;
+  if(editSlot>=0){
+    const present=squad.ids.indexOf(id);
+    if(present>=0)[squad.ids[editSlot],squad.ids[present]]=[squad.ids[present],squad.ids[editSlot]];
+    else squad.ids[editSlot]=id;
+    closeModal();render();return;
+  }
+  if(compare&&compare!==id){
+    const other=byId.get(compare);compare=undefined;
+    if(other){
+      show('Compare footballers',`<div class="compare-cards">${playerCard(other)}${playerCard(c)}</div><div class="stat-table">${attributes.map(a=>`<div><b>${other.attributes[a]}</b><span>${a}</span><b>${c.attributes[a]}</b></div>`).join('')}</div>`,true);return;
+    }
+  }
+  const quantity=profile?.inventory[id]??0;
+  const metrics=[['Nationality',c.country],['League',c.league],['Preferred foot',c.foot==='L'?'Left':'Right'],['Skill moves',c.stars+' / 5'],['Weak foot',c.weakFoot+' / 5'],['Playing style',c.ability],['Secondary role',c.secondary.join(', ')||'—'],['Club number',c.number]];
+  show(c.name,`<div class="detail-grid">${playerCard(c,quantity)}<div class="detail-data">${metrics.map(([k,v])=>`<div><small>${k}</small><strong>${esc(v)}</strong></div>`).join('')}</div></div><div class="row">
+  ${screen==='recruit'&&!quantity?btn('Recruit · '+coins(price(c.rarity)),'confirm-recruit:'+id,'primary','coin'):''}
+  ${quantity>1?btn('Exchange duplicate','confirm-exchange:'+id,'secondary','coin'):''}
+  ${screen==='recruit'||screen==='collection'?btn(compare===id?'Cancel comparison':'Compare','compare:'+id):''}</div>`,true);
+}
+function setupDialog(kind:string){
+  const title={kickoff:'Kickoff',private:'Create a private room',local:'Local Multiplayer',solo:'Play for Club'}[kind]??'Match setup';
+  show(title,`<form data-form="setup" data-kind="${kind}">${matchOptions(setup)}${kind==='local'?'<p>Player 2 uses a second gamepad or the number pad (8 / 4 / 2 / 6 to move, 1 to pass, 3 to shoot).</p>':''}
+  <div class="row modal-actions"><button class="btn primary" type="submit">${icon(kind==='private'?'lock':'play',18)}${kind==='private'?'Create room':'Start match'}</button></div></form>`,true);
+}
+const away={...defaultSheet,ids:autoLineup(roster.filter(c=>c.overall>=69&&c.overall<=78)).map(c=>c.id)};
+function startOffline(config:Partial<Config>){
+  closeModal();sound.init();sound.play('Kickoff');
+  game=new MatchScreen(settings,sound,()=>{game=undefined;render();},config,[squad,away]);
+}
+function persistSettings(){
+  localStorage.setItem('football-settings',JSON.stringify(settings));sound.volume=settings.volume/100;
+  document.body.classList.toggle('reduced',!settings.motion);
+  document.body.classList.toggle('contrast',settings.contrast);
+}
+function loginModal(kind:string){
+  show(kind==='login'?'Sign in':profile?.guest?'Secure this club':'Create account',`<form data-form="auth" data-kind="${kind}"><p>${profile?.guest?'Keep your guest squad, coins and progress on any device.':'Use a username and password to access your club.'}</p>
+    ${field('Username','<input name="username" autocomplete="username" maxlength="20" minlength="3" required>')}
+    ${field('Password',`<input name="password" type="password" autocomplete="${kind==='login'?'current-password':'new-password'}" maxlength="128" minlength="10" required>`)}
+    <button class="btn primary" type="submit">${kind==='login'?'Sign in':'Create account'}</button></form>`);
+}
+function confirmBuy(kind:string,item:string){
+  const pack=packs.find(p=>p.id===item),c=byId.get(item);
+  if(!profile){closeModal();toast('Create a guest club or sign in first.',true);navigate('profile');return;}
+  if(kind==='pack'&&pack)show('Open '+pack.name,`<p>Spend ${coins(pack.price)} coins for ${pack.count} cards. Each card is selected independently.</p><div class="pack-odds">${pack.odds.map((p,i)=>p?`<span>${rarities[i]} <b>${p}%</b></span>`:'').join('')}</div><div class="row">${btn('Open pack','buy:pack:'+item,'primary','pack')}</div>`);
+  if(kind==='recruit'&&c)show('Recruit '+c.name,`<p>Add this footballer to your collection for ${coins(price(c.rarity))} coins.</p>${btn('Confirm recruitment','buy:recruit:'+item,'primary','check')}`);
+  if(kind==='exchange'&&c)show('Exchange duplicate',`<p>Trade one extra copy of ${esc(c.name)} for ${coins(Math.floor(price(c.rarity)*.18))} coins. Your remaining copy stays in your collection.</p>${btn('Confirm exchange','buy:exchange:'+item,'primary','check')}`);
+}
+let pendingPurchase:{id:string;key:string}|undefined;
+async function purchase(kind:string,item:string){
+  if(buying)return;
+  buying=true;
+  const keyName=kind+':'+item;
+  if(!pendingPurchase||pendingPurchase.id!==keyName)pendingPurchase={id:keyName,key:crypto.randomUUID()};
+  try{
+    const result=await api<{cards:string[];delta:number;profile:Profile}>(kind,{item,key:pendingPurchase.key});
+    pendingPurchase=undefined;setProfile(result.profile,false);render();
+    if(kind==='pack'){
+      sound.play('pack');
+      const cards=result.cards.map(id=>byId.get(id)!);
+      show('Pack opened',`<p>${cards.length} new pulls · ${coins(-result.delta)} coins</p><div class="reveal-grid ${settings.motion?'anim':''}">${cards.map(c=>playerCard(c)).join('')}</div><div class="row">${btn('Skip animation','skip-reveal','secondary')}${btn('Done','modal-close','primary','check')}</div>`,true);
+    }else{closeModal();toast(kind==='exchange'?'Duplicate exchanged.':'Footballer recruited.');}
+  }catch(e){if(e instanceof Error&&/coins|already in|duplicate/i.test(e.message))pendingPurchase=undefined;throw e;}
+  finally{buying=false;}
+}
+async function action(value:string){
+  const [cmd,arg,extra]=value.split(':');
+  if(cmd==='nav'){closeModal();navigate(arg);return;}
+  if(cmd==='drawer'){drawer=!drawer;render();return;}
+  if(cmd==='modal-close'){closeModal();return;}
+  if(cmd==='setup'){setupDialog(arg);return;}
+  if(cmd==='practice'){startOffline({...setup,stadium:selectedStadium,practice:true,difficulty:0,assist:settings.assist});return;}
+  if(cmd==='stadium'){selectedStadium=arg as Config['stadium'];setup.stadium=selectedStadium;localStorage.setItem('football-stadium',JSON.stringify(arg));render();toast(arg+' selected.');return;}
+  if(cmd==='guest'){
+    const r=await api<{profile:Profile}>('guest',{});setProfile(r.profile);if(socket.connected&&!seat)socket.disconnect();
+    render();toast('Guest club created · 5,000 coins and a starting XI.');return;
+  }
+  if(cmd==='auth'){loginModal(arg);return;}
+  if(cmd==='logout'){await api('logout',{});setProfile(null);if(socket.connected&&!seat)socket.disconnect();render();toast('Signed out.');return;}
+  if(cmd==='queue'){
+    if(arg==='ranked'&&(!profile||profile.guest)){toast('Create or sign in to a named account for Ranked Rivals.',true);navigate('profile');return;}
+    queued=arg==='ranked'?'Ranked Rivals':'Casual match';render();
+    try{await onlineEvent('open',{mode:arg});}catch(e){queued='';render();throw e;}return;
+  }
+  if(cmd==='ready-online'){await onlineEvent('ready');return;}
+  if(cmd==='leave-online'){await onlineEvent('leave');forgetSeat();render();return;}
+  if(cmd==='invite'){
+    if(!lobby)return;
+    const u=new URL('/',location.href);u.searchParams.set('room',lobby.code);
+    try{await navigator.clipboard.writeText(u.href);toast('Invite link copied.');}
+    catch{show('Invite link',`<input aria-label="Invite link" readonly value="${esc(u.href)}">`);}
+    return;
+  }
+  if(cmd==='card'){cardDetail(arg);return;}
+  if(cmd==='compare'){compare=compare===arg?undefined:arg;closeModal();refreshCollection();return;}
+  if(cmd==='page'){filter.page+=Number(arg);refreshCollection();document.getElementById('card-results')?.scrollIntoView({block:'start'});return;}
+  if(cmd==='confirm-pack'||cmd==='confirm-recruit'||cmd==='confirm-exchange'){confirmBuy(cmd.slice(8),arg);return;}
+  if(cmd==='buy'){await purchase(arg,extra);return;}
+  if(cmd==='skip-reveal'){modal.querySelector('.reveal-grid')?.classList.remove('anim');return;}
+  if(cmd==='claim'){
+    const r=await api<{profile:Profile}>('objective',{item:arg});setProfile(r.profile,false);render();toast('Objective reward claimed.');return;
+  }
+  if(cmd==='slot'){
+    editSlot=Number(arg);
+    show('Choose a footballer',`<p>Starting position · ${formations[squad.formation][editSlot]}</p><div class="pick-grid">${owned().sort((a,b)=>b.overall-a.overall).map(c=>playerCard(c,0,true)).join('')}</div>`,true);return;
+  }
+  if(cmd==='auto-squad'){squad.ids=autoLineup(owned(),squad.formation).map(c=>c.id);render();return;}
+  if(cmd==='save-squad'){
+    if(!profile){toast('Squad selected for this browser session.');return;}
+    const r=await api<{profile:Profile}>('squad',squad);setProfile(r.profile);render();toast('Squad saved.');return;
+  }
+  if(cmd==='reset-keys'){settings.keys={...bindings};persistSettings();render();return;}
+  if(cmd==='bind'){
+    show('Remap '+arg,'<p>Press the new key while this dialog is open.</p>');
+    const capture=(e:KeyboardEvent)=>{
+      if(!modal.open){window.removeEventListener('keydown',capture,true);return;}
+      e.preventDefault();e.stopPropagation();
+      const key=arg as keyof typeof bindings;
+      const existing=(Object.keys(settings.keys) as (keyof typeof bindings)[]).find(k=>settings.keys[k]===e.code&&k!==key);
+      if(existing)settings.keys[existing]=settings.keys[key];
+      settings.keys[key]=e.code;persistSettings();closeModal();render();
+      window.removeEventListener('keydown',capture,true);
+    };
+    window.addEventListener('keydown',capture,true);
+    modal.addEventListener('close',()=>window.removeEventListener('keydown',capture,true),{once:true});
+  }
+}
+function refreshCollection(){
+  const results=document.getElementById('card-results');if(results){results.innerHTML=cardResults(screen==='recruit');hydrate();}
+}
+document.addEventListener('click',e=>{
+  const trigger=(e.target as HTMLElement).closest<HTMLButtonElement>('[data-act]');
+  if(!trigger||trigger.disabled||trigger.closest('.match-screen'))return;
+  const value=trigger.dataset.act!;
+  sound.init();sound.play('tap');
+  void action(value).catch(err=>toast(err instanceof Error?err.message:'Action could not be completed.',true));
+});
+document.addEventListener('submit',e=>{
+  const form=e.target as HTMLFormElement,kind=form.dataset.form;
+  if(!kind)return;
+  e.preventDefault();
+  if(form.dataset.pending)return;
+  form.dataset.pending='yes';
+  const submit=(e as SubmitEvent).submitter as HTMLButtonElement|undefined;
+  const data=new FormData(form);
+  if(submit)submit.disabled=true;
+  sound.init();
+  void (async()=>{
+    if(kind==='setup'){
+      const teams:[number,number]=[Number(data.get('home')),Number(data.get('away'))];
+      if(teams[0]===teams[1])throw new Error('Choose different home and away clubs.');
+      const mode=form.dataset.kind??'kickoff';
+      const rules=data.get('offsideFouls');
+      setup={...defaultConfig,teams,seconds:Number(data.get('seconds')),difficulty:Number(data.get('difficulty')),classic:data.get('rules')==='classic',
+        stadium:data.get('stadium') as Config['stadium'],weather:data.get('weather') as Config['weather'],offside:rules==='both'||rules==='offside',
+        fouls:rules==='both'||rules==='fouls',assist:settings.assist};
+      if(mode==='private'||mode==='solo'){
+        await onlineEvent('open',{mode,config:setup});closeModal();if(mode==='private')navigate('online');
+      }else startOffline({...setup,local:mode==='local'});
+    }else if(kind==='auth'){
+      const r=await api<{profile:Profile}>(form.dataset.kind!,{username:data.get('username'),password:data.get('password')});
+      setProfile(r.profile);if(socket.connected&&!seat)socket.disconnect();closeModal();navigate('profile');toast('Club account connected.');
+    }else if(kind==='join'){
+      await onlineEvent('join',{code:data.get('code'),watch:submit?.name==='watch'});
+    }
+  })().catch(err=>toast(err instanceof Error?err.message:'Request failed.',true)).finally(()=>{delete form.dataset.pending;if(submit)submit.disabled=false;});
+});
+document.addEventListener('input',e=>{
+  const target=e.target as HTMLInputElement;
+  if(target.id==='squad-name')squad.name=target.value;
+  if(target.id==='card-search'){filter.search=target.value;filter.page=0;refreshCollection();}
+  if(target.type==='range'&&target.dataset.setting){
+    const name=target.dataset.setting as 'touch'|'opacity'|'zoom'|'volume'|'sensitivity';
+    settings[name]=Number(target.value);const out=target.nextElementSibling;if(out)out.textContent=target.value+'%';persistSettings();
+  }
+});
+document.addEventListener('change',e=>{
+  const target=e.target as HTMLSelectElement;
+  if(target.id==='formation'){
+    squad.formation=target.value as Formation;squad.ids=autoLineup(squad.ids.map(id=>byId.get(id)!),squad.formation).map(c=>c.id);render();
+  }
+  if(target.id==='squad-tactic')squad.tactic=target.value as Tactic;
+  if(target.dataset.filter){filter[target.dataset.filter as Exclude<keyof typeof filter,'page'>]=target.value;filter.page=0;refreshCollection();}
+  const setting=target.dataset.setting;
+  if(target.tagName==='SELECT'&&setting){
+    if(setting==='motion'||setting==='contrast'||setting==='assist')settings[setting]=target.value==='true';
+    if(setting==='quality')settings.quality=target.value as Settings['quality'];
+    if(setting==='fps')settings.fps=Number(target.value);
+    persistSettings();
+  }
+});
+document.addEventListener('dragstart',e=>{
+  const target=(e.target as HTMLElement).closest<HTMLElement>('[data-slot]');
+  if(target&&e.dataTransfer){e.dataTransfer.setData('text/plain',target.dataset.slot!);e.dataTransfer.effectAllowed='move';}
+});
+document.addEventListener('dragover',e=>{if((e.target as HTMLElement).closest('[data-slot]'))e.preventDefault();});
+document.addEventListener('drop',e=>{
+  const target=(e.target as HTMLElement).closest<HTMLElement>('[data-slot]');
+  if(!target)return;
+  e.preventDefault();
+  const value=e.dataTransfer?.getData('text/plain');
+  if(!value||!/^\d{1,2}$/.test(value))return;
+  const from=Number(value),to=Number(target.dataset.slot);
+  if(from!==to&&from>=0&&from<11){[squad.ids[from],squad.ids[to]]=[squad.ids[to],squad.ids[from]];render();}
+});
+modal.addEventListener('close',()=>{editSlot=-1;});
+let menuPad='';
+setInterval(()=>{
+  if(game)return;
+  const pad=Array.from(navigator.getGamepads?.()??[]).find(Boolean);
+  if(!pad){menuPad='';return;}
+  const command=pad.buttons[0]?.pressed?'choose':pad.buttons[1]?.pressed?'back':
+    (pad.axes[1]??0)>.65||pad.buttons[13]?.pressed||pad.buttons[15]?.pressed?'next':
+    (pad.axes[1]??0)<-.65||pad.buttons[12]?.pressed||pad.buttons[14]?.pressed?'prev':'';
+  if(!command||command===menuPad){menuPad=command;return;}
+  menuPad=command;
+  if(command==='back'){if(modal.open)closeModal();else navigate('play');return;}
+  const scope=modal.open?modal:app;
+  const controls=Array.from(scope.querySelectorAll<HTMLElement>('button:not(:disabled),input,select,summary')).filter(el=>el.getClientRects().length>0);
+  const at=controls.indexOf(document.activeElement as HTMLElement);
+  if(command==='choose'){
+    if(at>=0)controls[at].click();else controls[0]?.focus();
+    return;
+  }
+  const index=at<0?(command==='prev'?controls.length-1:0):(at+(command==='next'?1:-1)+controls.length)%controls.length;
+  controls[index]?.focus();
+},100);
+render();
+void (async()=>{
+  try{
+    capabilities=await api<typeof capabilities>('capabilities');service='up';
+    if(capabilities.progression)await fresh(true);
+    if(sessionStorage.getItem('football-seat')){screen='online';socket.connect();}
+    if(screen==='leaderboard'&&capabilities.progression)void loadLeaders();
+  }catch{service='down';}
+  if(!game&&!modal.open)render();
+})();
