@@ -1,0 +1,9 @@
+{
+  "name": "Retro League",
+  "short_name": "Retro League",
+  "start_url": "/",
+  "display": "standalone",
+  "theme_color": "#101d38",
+  "background_color": "#142549",
+  "icons": [{"src":"/art/retro-mark.svg","sizes":"any","type":"image/svg+xml"}]
+}

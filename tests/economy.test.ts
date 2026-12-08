@@ -48,7 +48,9 @@ test('concurrent requests debit once, invalid purchases roll back, account survi
     const password='test account passphrase';
     const secured=await store.register('FixtureClub',password,actor,token);
     assert.equal(secured.id,id);assert.equal(await store.session(token),undefined);
-    const state=new Match().snapshot();
+    const match=new Match({seconds:30});
+    while(match.phase!=='Full-time')match.step();
+    const state=match.snapshot();
     state.score=[2,0];
     await store.results('fixture-match','solo',state,[await store.session(secured.token),undefined],[900,0]);
     await store.results('fixture-match','solo',state,[await store.session(secured.token),undefined],[900,0]);

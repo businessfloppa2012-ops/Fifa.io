@@ -14,6 +14,7 @@ export class Controls {
   private abort=new AbortController();
   private map:Bindings;
   private sensitivity:number;
+  private clearPointerVisuals:()=>void;
   constructor(map:Bindings,root:HTMLElement,pause:()=>void,sensitivity=1) {
     this.map=map;this.sensitivity=sensitivity;
     const signal=this.abort.signal;
@@ -34,6 +35,11 @@ export class Controls {
       },{signal});
     }
     const pad=root.querySelector<HTMLElement>('.joystick');
+    this.clearPointerVisuals=()=>{
+      for(const control of root.querySelectorAll('.touch-actions .held'))control.classList.remove('held');
+      pad?.style.setProperty('--jx','0px');pad?.style.setProperty('--jy','0px');
+    };
+    document.addEventListener('visibilitychange',()=>{if(document.hidden)this.reset();},{signal});
     const move=(e:PointerEvent)=>{
       if(!pad || e.pointerId!==this.pointer)return;
       const r=pad.getBoundingClientRect(), dx=e.clientX-r.left-r.width/2,dy=e.clientY-r.top-r.height/2;
@@ -73,6 +79,6 @@ export class Controls {
     }
     return {...emptyInput,x,y,bits,seq:++this.seq};
   }
-  reset(){this.down.clear();this.touch.clear();this.stick={x:0,y:0};}
+  reset(){this.down.clear();this.touch.clear();this.pointer=undefined;this.stick={x:0,y:0};this.clearPointerVisuals();}
   destroy(){this.abort.abort();this.reset();}
 }

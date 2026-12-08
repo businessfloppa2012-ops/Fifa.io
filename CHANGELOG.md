@@ -1,5 +1,12 @@
 # Changelog
 
+## Broadcast upgrade
+
+- Added a projected broadcast renderer, an optional WebGL 2 preview with an original GLB footballer, and retained the retro renderer.
+- Added graphics presets, player sizing, sharper mobile controls, four match cameras and skippable local goal replays.
+- Added more directional passing and momentum, responsive jockeying, shoulder contact and balance recovery, curved attacking runs and keeper shot interception positioning.
+- Added Competitive and Authentic handling options while preserving the existing authoritative matches and club data.
+
 ## 0.1.0
 
 - Added the shared fixed-step football engine, 11-a-side matches, practice, local multiplayer, and original pitch rendering.

@@ -1,37 +1,52 @@
 import '@fontsource-variable/inter';
-import '@fontsource/barlow-condensed/latin-600.css';
-import '@fontsource/barlow-condensed/latin-700.css';
-import '@fontsource/barlow-condensed/latin-800.css';
-import '@fontsource/barlow-condensed/latin-900.css';
+import '@fontsource/pixelify-sans/latin-400.css';
+import '@fontsource/pixelify-sans/latin-700.css';
 import './style.css';
+import './retro.css';
 import {io} from 'socket.io-client';
 import {defaultConfig,defaultSheet,shape} from '../shared/match.ts';
-import type {Config,Side} from '../shared/match.ts';
+import type {Config,PassingAssist,Side} from '../shared/match.ts';
 import {unpackState} from '../shared/wire.ts';
 import type {WireState} from '../shared/wire.ts';
-import {attributes,autoLineup,byId,chemistry,formations,rarities,roster,starter,tactics} from '../shared/roster.ts';
+import {attributes,autoLineup,byId,chemistry,clubs,formations,rarities,roster,starter,tactics} from '../shared/roster.ts';
 import type {Card,Formation,Tactic} from '../shared/roster.ts';
+import {featuredCardId,featuredPlayers} from '../shared/featured.ts';
+import type {FeaturedPlayer} from '../shared/featured.ts';
 import {division,objectives,packs,price} from '../shared/economy.ts';
 import type {Profile} from '../shared/economy.ts';
 import {Sound} from './audio.ts';
 import {MatchScreen} from './game.ts';
-import type {Settings} from './game.ts';
+import type {LocalPresentation,Settings} from './game.ts';
 import {bindings} from './input.ts';
-import {portrait} from './render.ts';
+import {cameras,portrait} from './render.ts';
+import {meterPositions,trainerModes} from './trainer.ts';
 import {btn,coins,esc,field,icon,matchOptions,mode,modes,nav,option,playerCard,section} from './ui.ts';
+import {advanceCareer,careerForm,initialCareer,matchCredit,nextCampaign,schedule,upgradeFacility} from '../shared/season.ts';
+import type {Career,Facility} from '../shared/season.ts';
+import {badge,clubView,metrics,nextFixture,seasonView,standings} from './season-view.ts';
+import {localFeatured,showcase} from './appearance.ts';
 
 const app=document.querySelector<HTMLElement>('#app')!;
 const modal=document.createElement('dialog');
 modal.className='modal';document.body.append(modal);
 const toaster=document.createElement('div');toaster.className='toast-stack';toaster.setAttribute('aria-live','polite');document.body.append(toaster);
 const stored=<T>(key:string,fallback:T):T=>{try{return JSON.parse(localStorage.getItem(key)??'null')??fallback;}catch{return fallback;}};
-const defaults:Settings={zoom:100,motion:!matchMedia('(prefers-reduced-motion: reduce)').matches,contrast:false,quality:'High',
-  volume:45,touch:100,opacity:80,sensitivity:100,fps:60,assist:true,keys:{...bindings}};
+const defaults:Settings={zoom:100,motion:!matchMedia('(prefers-reduced-motion: reduce)').matches,contrast:false,quality:'Auto',playerSize:112,
+  volume:45,music:false,aimGuide:true,touch:100,opacity:80,sensitivity:100,fps:60,mobileFps:60,mobileQuality:'Auto',trainer:'Beginner',meter:'HUD',
+  assist:true,keys:{...bindings},camera:'Broadcast'};
 const saved=stored('football-settings',defaults);
 const settings={...defaults,...saved,keys:{...bindings,...saved.keys}};
+let passing=stored<PassingAssist>('football-passing',settings.assist?'Assisted':'Manual');
+let shooting=stored<PassingAssist>('football-shooting',settings.assist?'Assisted':'Manual');
 let selectedStadium=stored<Config['stadium']>('football-stadium','Night Park');
 let setup:Config={...defaultConfig,stadium:selectedStadium};
-let screen=new URL(location.href).searchParams.has('room')?'online':'play',drawer=false;
+let screen=new URL(location.href).searchParams.has('room')?'online':'home',drawer=false;
+const careerKey='retro-league-career-v1';
+function careerState(){
+  const career=stored<Career>(careerKey,initialCareer());
+  return Array.isArray(career.rounds)&&career.facilities&&Number.isFinite(career.funds)?career:initialCareer();
+}
+function saveCareer(career:Career){localStorage.setItem(careerKey,JSON.stringify(career));}
 let capabilities={online:false,progression:false,ranked:false,version:'0.1.0'};
 let service:'checking'|'up'|'down'='checking';
 let profile:Profile|null=null;
@@ -60,7 +75,7 @@ function toast(message:string,error=false){
 }
 async function api<T>(path:string,body?:Record<string,unknown>):Promise<T>{
   const res=await fetch('/api/'+path,body===undefined?undefined:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-  const payload=await res.json().catch(()=>({error:'Football.io server is unavailable.'}));
+  const payload=await res.json().catch(()=>({error:'Retro League server is unavailable.'}));
   if(!res.ok)throw new Error(payload.error??'Request could not be completed.');
   return payload as T;
 }
@@ -150,20 +165,21 @@ function hydrate(){
   document.querySelectorAll<HTMLCanvasElement>('canvas[data-portrait]').forEach(el=>portrait(el,Number(el.dataset.portrait)));
 }
 function render(){
+  if(!game)sound.menu(settings.music);
   document.body.classList.toggle('reduced',!settings.motion);
   document.body.classList.toggle('contrast',settings.contrast);
   const name=profile?.guest?'Guest Club':profile?.username??'Guest';
   const current=nav.flatMap(group=>group.items).find(item=>item[0]===screen)?.[1]??'Profile';
   app.innerHTML=`<div class="shell">
     <aside class="sidebar ${drawer?'open':''}">
-      <button class="brand" data-act="nav:play" aria-label="Football.io clubhouse"><img src="/art/mark.svg" width="35" height="35" alt=""><span>FOOTBALL<em>.IO</em></span></button>
+      <button class="brand" data-act="nav:home" aria-label="Retro League clubhouse"><img src="/art/retro-mark.svg" width="35" height="35" alt=""><span>RETRO <em>LEAGUE</em></span></button>
       <nav aria-label="Main menu">${nav.map(g=>`<div class="nav-group"><span>${g.group}</span>${g.items.map(([id,label,i])=>`<button class="nav-item ${screen===id?'active':''}" ${screen===id?'aria-current="page"':''} data-act="nav:${id}">${icon(i,18)} <span>${label}</span></button>`).join('')}</div>`).join('')}</nav>
-      <div class="build"><span></span> Football.io · v${esc(capabilities.version)}</div>
+      <div class="build"><span></span> RETRO LEAGUE · ${esc(capabilities.version)}</div>
     </aside>
     ${drawer?'<button class="scrim" data-act="drawer" aria-label="Close navigation"></button>':''}
     <header class="topbar">
       <button class="top-menu icon-btn" data-act="drawer" aria-label="Open navigation">${icon('menu')}</button>
-      <div class="breadcrumb"><span>CLUBHOUSE</span>${icon('chevron',14)}<strong>${esc(current)}</strong></div>
+      <div class="breadcrumb"><span>RETRO LEAGUE</span>${icon('chevron',14)}<strong>${esc(current)}</strong></div>
       <div class="account-bar"><button class="wallet" data-act="nav:packs" aria-label="Club coins">${icon('coin',17)}<strong>${profile?coins(profile.coins):'—'}</strong></button><button class="account" data-act="nav:profile"><span class="avatar">${icon('user',16)}</span><span><strong>${esc(name)}</strong><small>${profile?'Level '+(1+Math.floor(profile.xp/350)):'Club profile'}</small></span>${icon('chevron',15)}</button></div>
     </header>
     <main class="content" id="content">${view()}</main>
@@ -185,7 +201,11 @@ function progression(){
 }
 function view():string{
   switch(screen){
+    case 'home':{const career=careerState();return `<div class="home-boards">${modes(true)}<div class="home-season">${nextFixture(career)}${metrics(career)}</div></div>${modes(false)}`;}
     case 'play':return modes();
+    case 'season':return seasonView(careerState());
+    case 'standings':return standings(careerState());
+    case 'club':return clubView(careerState(),profile?.coins??null);
     case 'online':return onlineView();
     case 'squad':return squadView();
     case 'collection':return collectionView(false);
@@ -196,7 +216,7 @@ function view():string{
     case 'profile':return profileView();
     case 'settings':return settingsView();
     case 'shop':return shopView();
-    case 'credits':return section('Credits','An independent football game.')+`<article class="panel prose"><h2>Football.io</h2><p>Created and owned by Ryan Edwards.</p><h3>Artwork and audio</h3><p>Football.io uses original fictional clubs, procedural match sprites and card portraits, synthesized sound effects, and original stadium art generated for the game.</p><h3>Technology</h3><p>TypeScript, Canvas 2D, Vite, Express, Socket.IO and libSQL. Inter and Barlow Condensed are distributed under the SIL Open Font License.</p><p>Football.io is an independent project and has no affiliation with FIFA, EA Sports, or any real-world club or player.</p></article>`;
+    case 'credits':return section('Credits','An independent football game.')+`<article class="panel prose"><h2>Retro League</h2><p>Created and owned by Ryan Edwards.</p><h3>Artwork and audio</h3><p>Original fictional clubs, generated showcase artwork, individually drawn animation frames and synthesized game sound.</p><h3>Technology</h3><p>Canvas 2D, TypeScript, Vite, Express, Socket.IO and libSQL. Inter and Pixelify Sans use the SIL Open Font License.</p></article>`;
     default:return modes();
   }
 }
@@ -235,7 +255,7 @@ function squadView(){
 }
 function owned(){return profile?Object.keys(profile.inventory).map(id=>byId.get(id)).filter((c):c is Card=>!!c):starter.map(id=>byId.get(id)!);}
 function collectionView(recruit:boolean){
-  return section(recruit?'Recruitment':'Collection',recruit?'Sign specific footballers with earned club coins.':'Browse your cards and inspect each player’s attributes.')+progression()+`<div class="filters">
+  return section(recruit?'Recruitment':'Roster',recruit?'Sign footballers with earned club coins.':'Browse your footballers and inspect their attributes.')+progression()+`<div class="filters">
     ${field('Search',`<input id="card-search" placeholder="Player or club" value="${esc(filter.search)}">`)}
     ${field('Position',`<select data-filter="position">${option('','All positions',filter.position)}${['GK','CB','FB','CM','WG','ST'].map(x=>option(x,x,filter.position)).join('')}</select>`)}
     ${field('Rarity',`<select data-filter="rarity">${option('','All rarities',filter.rarity)}${rarities.map(x=>option(x,x,filter.rarity)).join('')}</select>`)}
@@ -251,11 +271,11 @@ function cardResults(recruit:boolean){
     .sort((a,b)=>filter.sort==='name'?a.name.localeCompare(b.name):filter.sort==='price'?price(a.rarity)-price(b.rarity):attributes.includes(filter.sort as keyof Card['attributes'])?b.attributes[filter.sort as keyof Card['attributes']]-a.attributes[filter.sort as keyof Card['attributes']]:b.overall-a.overall);
   const start=filter.page*18;
   return `<div class="result-line"><span>${cards.length} footballers</span>${compare?'<span>Choose a second card to compare.</span>':''}</div>
-  ${cards.length?`<div class="card-grid">${cards.slice(start,start+18).map(c=>`<div>${playerCard(c,profile?.inventory[c.id])}${recruit?`<div class="card-cost">${icon('coin',15)} ${coins(price(c.rarity))}</div>`:''}</div>`).join('')}</div>`:'<div class="panel empty">No footballers match those filters.</div>'}
+  ${cards.length?`<div class="card-grid">${cards.slice(start,start+18).map(c=>`<div>${playerCard(c,profile?.inventory[c.id],true)}${recruit?`<div class="card-cost">${icon('coin',15)} ${coins(price(c.rarity))}</div>`:''}</div>`).join('')}</div>`:'<div class="panel empty">No footballers match those filters.</div>'}
   ${cards.length>18?`<div class="paginate"><button class="btn secondary" data-act="page:-1" ${filter.page===0?'disabled':''}>Previous</button><span>${filter.page+1} / ${Math.ceil(cards.length/18)}</span><button class="btn secondary" data-act="page:1" ${start+18>=cards.length?'disabled':''}>Next</button></div>`:''}`;
 }
 function packView(){
-  return section('Packs','See the odds before you open a pack with earned coins.')+progression()+`<div class="pack-grid">${packs.map(p=>`<article class="panel pack-panel ${p.theme}"><div class="pack-graphic"><div class="pack-box">${icon('pack',50)}<span>FOOTBALL.IO</span></div></div><div class="pack-info"><h2>${p.name}</h2><p>${p.count} footballer cards per pack</p><details><summary>Per-card probabilities</summary><div class="pack-odds">${p.odds.map((chance,i)=>chance?`<span>${rarities[i]} <b>${chance}%</b></span>`:'').join('')}</div></details>
+  return section('Packs','See the odds before you open a pack with earned coins.')+progression()+`<div class="pack-grid">${packs.map(p=>`<article class="panel pack-panel ${p.theme}"><div class="pack-graphic"><div class="pack-box">${icon('pack',50)}<span>RETRO LEAGUE</span></div></div><div class="pack-info"><h2>${p.name}</h2><p>${p.count} footballer cards per pack</p><details><summary>Per-card probabilities</summary><div class="pack-odds">${p.odds.map((chance,i)=>chance?`<span>${rarities[i]} <b>${chance}%</b></span>`:'').join('')}</div></details>
   ${btn(coins(p.price),'confirm-pack:'+p.id,'primary','coin')}</div></article>`).join('')}</div>`;
 }
 function objectiveView(){
@@ -281,19 +301,30 @@ function profileView(){
 }
 function settingsView(){
   const range=(key:string,value:number,min:number,max:number)=>`<input type="range" data-setting="${key}" value="${value}" min="${min}" max="${max}"><output>${value}%</output>`;
+  const quality=(key:'quality'|'mobileQuality')=>`<select data-setting="${key}">${['Auto','Low','Medium','High'].map(q=>option(q,q,settings[key])).join('')}</select>`;
+  const fps=(key:'fps'|'mobileFps')=>`<select data-setting="${key}">${[60,30].map(n=>option(n,n+' FPS',settings[key])).join('')}</select>`;
   return section('Settings','Customize the match display, input and audio.')+`<div class="settings-grid">
   <section class="panel"><h2>Display</h2><div class="form-grid">
-  ${field('Graphics quality',`<select data-setting="quality">${option('High','High',settings.quality)}${option('Low','Low',settings.quality)}</select>`)}
-  ${field('Frame-rate limit',`<select data-setting="fps">${option(60,'60 FPS',settings.fps)}${option(30,'30 FPS',settings.fps)}</select>`)}
+  ${field('PC graphics quality',quality('quality'))}
+  ${field('Match camera',`<select data-setting="camera">${cameras.map(c=>option(c,c,settings.camera)).join('')}</select>`)}
+  ${field('PC frame-rate limit',fps('fps'))}
+  ${field('Phone/tablet graphics quality',quality('mobileQuality'))}
+  ${field('Phone/tablet frame-rate limit',fps('mobileFps'))}
   ${field('Camera zoom',range('zoom',settings.zoom,90,125))}
+  ${field('Player size',range('playerSize',settings.playerSize,90,145))}
   ${field('Audio volume',range('volume',settings.volume,0,100))}
+  ${field('Menu music',`<select data-setting="music">${option('true','On',String(settings.music))}${option('false','Off',String(settings.music))}</select>`)}
   ${field('Motion effects',`<select data-setting="motion">${option(String(true),'Enabled',String(settings.motion))}${option(String(false),'Reduced',String(settings.motion))}</select>`)}
   ${field('Team visibility',`<select data-setting="contrast">${option(String(false),'Club kit colors',String(settings.contrast))}${option(String(true),'High contrast',String(settings.contrast))}</select>`)}
   </div></section><section class="panel"><h2>Input</h2><div class="form-grid">
   ${field('Touch button size',range('touch',settings.touch,80,120))}
   ${field('Touch opacity',range('opacity',settings.opacity,45,100))}
   ${field('Controller sensitivity',range('sensitivity',settings.sensitivity,50,150))}
-  ${field('Aim assistance',`<select data-setting="assist">${option(String(true),'Assisted',String(settings.assist))}${option(String(false),'Manual',String(settings.assist))}</select>`)}
+  ${field('Shot assistance',`<select data-setting="shooting">${['Assisted','Semi','Manual'].map(value=>option(value,value,shooting)).join('')}</select>`)}
+  ${field('Passing assistance',`<select data-setting="passing">${['Assisted','Semi','Manual'].map(value=>option(value,value,passing)).join('')}</select>`)}
+  ${field('Match trainer',`<select data-setting="trainer">${trainerModes.map(value=>option(value,value,settings.trainer)).join('')}</select>`)}
+  ${field('Power meter',`<select data-setting="meter">${meterPositions.map(value=>option(value,value,settings.meter)).join('')}</select>`)}
+  ${field('Aim guide',`<select data-setting="aimGuide">${option('true','On',String(settings.aimGuide))}${option('false','Off',String(settings.aimGuide))}</select>`)}
   </div><p>Standard gamepads use the left stick, A to pass, B to shoot, X to cross and Y for through balls.</p></section></div>
   <section class="panel controls-panel"><div class="section-line"><h2>Keyboard bindings</h2>${btn('Reset bindings','reset-keys')}</div><div class="bindings">${Object.entries(settings.keys).map(([k,v])=>`<button class="keybind" data-act="bind:${k}"><span>${k==='shot'?'Shoot':k==='switch'?'Switch player':k}</span><kbd>${esc(v.replace('Key','').replace('Left',''))}</kbd></button>`).join('')}</div></section>`;
 }
@@ -327,23 +358,41 @@ function cardDetail(id:string){
   }
   const quantity=profile?.inventory[id]??0;
   const metrics=[['Nationality',c.country],['League',c.league],['Preferred foot',c.foot==='L'?'Left':'Right'],['Skill moves',c.stars+' / 5'],['Weak foot',c.weakFoot+' / 5'],['Playing style',c.ability],['Secondary role',c.secondary.join(', ')||'—'],['Club number',c.number]];
-  show(c.name,`<div class="detail-grid">${playerCard(c,quantity)}<div class="detail-data">${metrics.map(([k,v])=>`<div><small>${k}</small><strong>${esc(v)}</strong></div>`).join('')}</div></div><div class="row">
+  const art=showcase[c.id];
+  const names=['Pace','Shooting','Passing','Dribbling','Defending','Physical'];
+  show(c.name,`<div class="detail-grid">${art?`<figure class="player-showcase"><img src="${art.body}" alt="${esc(c.name)} in a pixel-art kit"><figcaption>${c.position} · No. ${c.number}</figcaption></figure>`:playerCard(c,quantity,true)}<div><div class="detail-data">${metrics.map(([k,v])=>`<div><small>${k}</small><strong>${esc(v)}</strong></div>`).join('')}</div><div class="attribute-list">${attributes.map((key,i)=>`<div><span>${names[i]}</span><div class="retro-bar" role="meter" aria-label="${names[i]}" aria-valuemin="0" aria-valuemax="99" aria-valuenow="${c.attributes[key]}"><i style="width:${c.attributes[key]}%"></i></div><strong>${c.attributes[key]}</strong></div>`).join('')}</div></div></div><div class="row">
   ${screen==='recruit'&&!quantity?btn('Recruit · '+coins(price(c.rarity)),'confirm-recruit:'+id,'primary','coin'):''}
   ${quantity>1?btn('Exchange duplicate','confirm-exchange:'+id,'secondary','coin'):''}
   ${screen==='recruit'||screen==='collection'?btn(compare===id?'Cancel comparison':'Compare','compare:'+id):''}</div>`,true);
 }
 function setupDialog(kind:string){
-  const title={kickoff:'Kickoff',private:'Create a private room',local:'Local Multiplayer',solo:'Play for Club'}[kind]??'Match setup';
-  show(title,`<form data-form="setup" data-kind="${kind}">${matchOptions(setup)}${kind==='local'?'<p>Player 2 uses a second gamepad or the number pad (8 / 4 / 2 / 6 to move, 1 to pass, 3 to shoot).</p>':''}
+  const title={kickoff:'Match preview',season:'Season match preview',private:'Create a private room',local:'Local Multiplayer',solo:'Play for Club'}[kind]??'Match setup';
+  const c=careerState(),fixture=kind==='season'?schedule[c.rounds.length]:undefined;
+  if(kind==='season'&&!fixture)return;
+  const config:Config=fixture?{...setup,teams:[fixture.home,fixture.away]}:setup;
+  const local=kind!=='private'&&kind!=='solo';
+  show(title,`<form data-form="setup" data-kind="${kind}">${local?`<div class="preview-score" data-preview>${previewClubs(config.teams,fixture?careerForm(c).slice(-3).join(' '):'')}</div>`:''}${matchOptions(config,kind==='private',fixture!==undefined)}${local?`<div class="form-grid">${field('Home kit',kitSelect('homeKit'))}${field('Away kit',kitSelect('awayKit'))}</div>`:''}${kind==='local'?'<p>Player 2 uses a second gamepad or the number pad (8 / 4 / 2 / 6 to move, 1 to pass, 3 to shoot).</p>':''}
   <div class="row modal-actions"><button class="btn primary" type="submit">${icon(kind==='private'?'lock':'play',18)}${kind==='private'?'Create room':'Start match'}</button></div></form>`,true);
 }
+function kitSelect(name:string){return `<select name="${name}"><option value="primary">Primary</option><option value="alternate">Alternate</option></select>`;}
+function previewClubs(teams:[number,number],form=''){
+  return `<div>${badge(teams[0])}<strong>${clubs[teams[0]].name}</strong><small>Home</small></div><span>V</span><div>${badge(teams[1])}<strong>${clubs[teams[1]].name}</strong><small>Away</small></div>`+
+    `<small class="preview-context">Formation ${squad.formation}${form?' · Form '+form:''}</small>`;
+}
 const away={...defaultSheet,ids:autoLineup(roster.filter(c=>c.overall>=69&&c.overall<=78)).map(c=>c.id)};
-function startOffline(config:Partial<Config>){
+function startOffline(config:Partial<Config>,featured?:FeaturedPlayer,local?:LocalPresentation){
   closeModal();sound.init();sound.play('Kickoff');
-  game=new MatchScreen(settings,sound,()=>{game=undefined;render();},config,[squad,away]);
+  const home=featured?{...defaultSheet,ids:starter.map((id,i)=>i==={CM:6,ST:9,WG:10}[featured.position]?featuredCardId(featured.id):id)}:squad;
+  game=new MatchScreen(settings,sound,()=>{game=undefined;if(local?.season)screen='season';render();},config,local?.side===1?[away,home]:[home,away],undefined,local);
+}
+function featuredDialog(){
+  show('Featured Players',`<div class="featured-list">${featuredPlayers.map(p=>`<button class="drill featured-option" data-act="featured:${p.id}">
+    <span class="featured-number">${p.number}</span><span><strong>${esc(p.name)}</strong><small>${esc(p.club)} · ${p.position}</small>
+    <small>${esc(p.ability)} · ${esc(p.tip)}</small></span>${icon('arrow',17)}</button>`).join('')}</div>`,true);
 }
 function persistSettings(){
   localStorage.setItem('football-settings',JSON.stringify(settings));sound.volume=settings.volume/100;
+  if(!game)sound.menu(settings.music);
   document.body.classList.toggle('reduced',!settings.motion);
   document.body.classList.toggle('contrast',settings.contrast);
 }
@@ -383,7 +432,21 @@ async function action(value:string){
   if(cmd==='drawer'){drawer=!drawer;render();return;}
   if(cmd==='modal-close'){closeModal();return;}
   if(cmd==='setup'){setupDialog(arg);return;}
-  if(cmd==='practice'){startOffline({...setup,stadium:selectedStadium,practice:true,difficulty:0,assist:settings.assist});return;}
+  if(cmd==='practice'){startOffline({...setup,stadium:selectedStadium,practice:true,difficulty:0,assist:settings.assist,passing,shooting});return;}
+  if(cmd==='featured'){
+    if(!localFeatured())return;
+    const player=featuredPlayers.find(p=>p.id===arg);
+    if(player)startOffline({...setup,stadium:selectedStadium,practice:true,difficulty:0,assist:settings.assist,passing,shooting},player);
+    else featuredDialog();
+    return;
+  }
+  if(cmd==='facility'){
+    if(arg!=='training'&&arg!=='medical')return;
+    const before=careerState(),after=upgradeFacility(before,arg as Facility);
+    if(after!==before){saveCareer(after);render();toast('Facility upgraded.');}
+    return;
+  }
+  if(cmd==='new-season'){saveCareer(nextCampaign(careerState()));navigate('season');return;}
   if(cmd==='stadium'){selectedStadium=arg as Config['stadium'];setup.stadium=selectedStadium;localStorage.setItem('football-stadium',JSON.stringify(arg));render();toast(arg+' selected.');return;}
   if(cmd==='guest'){
     const r=await api<{profile:Profile}>('guest',{});setProfile(r.profile);if(socket.connected&&!seat)socket.disconnect();
@@ -461,16 +524,31 @@ document.addEventListener('submit',e=>{
   sound.init();
   void (async()=>{
     if(kind==='setup'){
-      const teams:[number,number]=[Number(data.get('home')),Number(data.get('away'))];
-      if(teams[0]===teams[1])throw new Error('Choose different home and away clubs.');
       const mode=form.dataset.kind??'kickoff';
+      const career=careerState(),round=career.rounds.length,fixture=mode==='season'?schedule[round]:undefined;
+      if(mode==='season'&&!fixture)throw new Error('This season has finished.');
+      const teams:[number,number]=fixture?[fixture.home,fixture.away]:[Number(data.get('home')),Number(data.get('away'))];
+      if(teams[0]===teams[1])throw new Error('Choose different home and away clubs.');
       const rules=data.get('offsideFouls');
-      setup={...defaultConfig,teams,seconds:Number(data.get('seconds')),difficulty:Number(data.get('difficulty')),classic:data.get('rules')==='classic',
+      const choice=data.get('gameplay');
+      setup={...defaultConfig,teams,seconds:Number(data.get('customSeconds')||data.get('seconds')),difficulty:Number(data.get('difficulty')),classic:data.get('rules')==='classic',
         stadium:data.get('stadium') as Config['stadium'],weather:data.get('weather') as Config['weather'],offside:rules==='both'||rules==='offside',
-        fouls:rules==='both'||rules==='fouls',assist:settings.assist};
+        fouls:rules==='both'||rules==='fouls',assist:settings.assist,passing,shooting,gameplay:choice==='Competitive'||choice==='Arcade'?choice:'Authentic'};
       if(mode==='private'||mode==='solo'){
         await onlineEvent('open',{mode,config:setup});closeModal();if(mode==='private')navigate('online');
-      }else startOffline({...setup,local:mode==='local'});
+      }else{
+        const local:LocalPresentation={kits:[data.get('homeKit')==='alternate',data.get('awayKit')==='alternate']};
+        if(fixture){
+          local.side=fixture.home===0?0:1;
+          local.season={title:`Matchday ${round+1} · Aurora League`,fitness:career.fitness,save:score=>{
+            const before=careerState(),after=advanceCareer(before,career.number,round,score);
+            if(after===before)return 'This fixture has already been recorded.';
+            try{saveCareer(after);return `Fixture saved · +${matchCredit(score)} season funds`;}
+            catch{return 'Could not save the fixture in this browser.';}
+          }};
+        }
+        startOffline({...setup,local:mode==='local'},undefined,local);
+      }
     }else if(kind==='auth'){
       const r=await api<{profile:Profile}>(form.dataset.kind!,{username:data.get('username'),password:data.get('password')});
       setProfile(r.profile);if(socket.connected&&!seat)socket.disconnect();closeModal();navigate('profile');toast('Club account connected.');
@@ -484,12 +562,16 @@ document.addEventListener('input',e=>{
   if(target.id==='squad-name')squad.name=target.value;
   if(target.id==='card-search'){filter.search=target.value;filter.page=0;refreshCollection();}
   if(target.type==='range'&&target.dataset.setting){
-    const name=target.dataset.setting as 'touch'|'opacity'|'zoom'|'volume'|'sensitivity';
+    const name=target.dataset.setting as 'touch'|'opacity'|'zoom'|'volume'|'sensitivity'|'playerSize';
     settings[name]=Number(target.value);const out=target.nextElementSibling;if(out)out.textContent=target.value+'%';persistSettings();
   }
 });
 document.addEventListener('change',e=>{
   const target=e.target as HTMLSelectElement;
+  if(target.name==='home'||target.name==='away'){
+    const form=target.form,preview=form?.querySelector('[data-preview]');
+    if(form&&preview){const values=new FormData(form);preview.innerHTML=previewClubs([Number(values.get('home')),Number(values.get('away'))]);}
+  }
   if(target.id==='formation'){
     squad.formation=target.value as Formation;squad.ids=autoLineup(squad.ids.map(id=>byId.get(id)!),squad.formation).map(c=>c.id);render();
   }
@@ -497,9 +579,18 @@ document.addEventListener('change',e=>{
   if(target.dataset.filter){filter[target.dataset.filter as Exclude<keyof typeof filter,'page'>]=target.value;filter.page=0;refreshCollection();}
   const setting=target.dataset.setting;
   if(target.tagName==='SELECT'&&setting){
-    if(setting==='motion'||setting==='contrast'||setting==='assist')settings[setting]=target.value==='true';
-    if(setting==='quality')settings.quality=target.value as Settings['quality'];
-    if(setting==='fps')settings.fps=Number(target.value);
+    if(setting==='motion'||setting==='contrast'||setting==='assist'||setting==='music'||setting==='aimGuide')settings[setting]=target.value==='true';
+    if((setting==='quality'||setting==='mobileQuality')&&['Auto','Low','Medium','High'].includes(target.value))settings[setting]=target.value as Settings['quality'];
+    if(setting==='passing'&&['Assisted','Semi','Manual'].includes(target.value)){
+      passing=target.value as PassingAssist;localStorage.setItem('football-passing',JSON.stringify(passing));
+    }
+    if(setting==='shooting'&&['Assisted','Semi','Manual'].includes(target.value)){
+      shooting=target.value as PassingAssist;localStorage.setItem('football-shooting',JSON.stringify(shooting));
+    }
+    if(setting==='trainer'&&trainerModes.includes(target.value as Settings['trainer']))settings.trainer=target.value as Settings['trainer'];
+    if(setting==='meter'&&meterPositions.includes(target.value as Settings['meter']))settings.meter=target.value as Settings['meter'];
+    if(setting==='camera'&&cameras.includes(target.value as Settings['camera']))settings.camera=target.value as Settings['camera'];
+    if(setting==='fps'||setting==='mobileFps')settings[setting]=target.value==='30'?30:60;
     persistSettings();
   }
 });

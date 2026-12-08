@@ -3,6 +3,7 @@ import type {Server,Socket} from 'socket.io';
 import {Match,STEP,clamp,defaultConfig,defaultSheet,emptyInput} from '../shared/match.ts';
 import {packState} from '../shared/wire.ts';
 import type {Config,Input,Sheet,Side} from '../shared/match.ts';
+import {matchDurations} from '../shared/tempo.ts';
 import {autoLineup,roster} from '../shared/roster.ts';
 import type {Actor,Store} from './store.ts';
 
@@ -19,11 +20,17 @@ function config(raw:unknown,mode:Mode):Config {
   const p=record(raw);
   const good=(v:unknown):v is number=>typeof v==='number'&&Number.isInteger(v);
   const teams=Array.isArray(p.teams)&&p.teams.length===2&&p.teams.every(n=>good(n)&&n>=0&&n<=3)&&p.teams[0]!==p.teams[1] ? p.teams as [number,number] : defaultConfig.teams;
-  if(mode==='ranked'||mode==='casual')return {...defaultConfig,seconds:120,classic:mode==='ranked'};
-  return {...defaultConfig, seconds:good(p.seconds)&&[30,60,120,180,300].includes(p.seconds)?p.seconds:120,
-    difficulty:good(p.difficulty)?clamp(p.difficulty,0,6):2, classic:p.classic===true,teams,
+  if(mode==='ranked'||mode==='casual')return {...defaultConfig,classic:true,gameplay:mode==='ranked'?'Competitive':'Authentic',
+    passing:mode==='ranked'?'Semi':'Assisted',shooting:mode==='ranked'?'Semi':'Assisted'};
+  const durationOK=mode==='private'?good(p.seconds)&&p.seconds>=30&&p.seconds<=1200&&p.seconds%30===0:
+    good(p.seconds)&&[...matchDurations,180,300].includes(p.seconds);
+  return {...defaultConfig, seconds:durationOK?p.seconds as number:defaultConfig.seconds,
+    difficulty:good(p.difficulty)?clamp(p.difficulty,0,5):defaultConfig.difficulty, classic:typeof p.classic==='boolean'?p.classic:defaultConfig.classic,teams,
     weather:p.weather==='Rain'||p.weather==='Snow'?p.weather:'Clear',stadium:p.stadium==='Sunset Bowl'?'Sunset Bowl':'Night Park',
-    offside:p.offside!==false,fouls:p.fouls!==false,assist:p.assist!==false};
+    offside:p.offside!==false,fouls:p.fouls!==false,assist:p.assist!==false,
+    gameplay:p.gameplay==='Arcade'||p.gameplay==='Competitive'?p.gameplay:'Authentic',
+    passing:p.passing==='Assisted'||p.passing==='Semi'||p.passing==='Manual'?p.passing:undefined,
+    shooting:p.shooting==='Assisted'||p.shooting==='Semi'||p.shooting==='Manual'?p.shooting:undefined};
 }
 export function installOnline(io:Server,store:Store|undefined,resolve:(cookie:string|undefined)=>Promise<Actor|undefined>){
   const rooms=new Map<string,Room>();

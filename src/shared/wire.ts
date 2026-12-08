@@ -1,7 +1,9 @@
 import type {Snapshot} from './match.ts';
+import {chargeKinds} from './tempo.ts';
 
 const phases=['Kickoff','In play','Goal','Throw-in','Corner','Goal kick','Offside','Free kick','Penalty','Half-time','Full-time'] as const;
-const poses=['run','kick','slide','dive','skill','celebrate'] as const;
+const poses=['run','kick','slide','dive','skill','celebrate','balanceLeft','balanceRight','jockey',
+  'roll','rainbow','heel','volley','header','bicycle','catch','parry','shot','tackle'] as const;
 const roles=['GK','CB','FB','CM','WG','ST'] as const;
 const statKeys=['poss','shots','target','passes','complete','tackles','saves','fouls','xg'] as const;
 type WirePlayer=[number,number,number,number,number,number,number,number,number,number,number];
@@ -17,16 +19,16 @@ export function packState(s:Snapshot){
     [quant(s.ball.x),quant(s.ball.y),quant(s.ball.z),s.ball.owner],s.selected,
     [statKeys.map(k=>quant(s.stats[0][k],100)),statKeys.map(k=>quant(s.stats[1][k],100))] as const,
     s.events.filter(e=>!['Shot','Aerial shot','Finesse shot'].includes(e.type)).slice(-24),
-    s.power.map(x=>quant(x,100)),s.tactics,s.ack,s.config,
+    s.power.map(x=>quant(x,100)),s.tactics,s.ack,s.config,s.charge?.map(kind=>kind?chargeKinds.indexOf(kind):-1),
   ] as const;
 }
 export type WireState=ReturnType<typeof packState>;
 export function unpackState(w:WireState):Snapshot{
-  const [tick,phase,clock,half,score,players,ball,selected,stats,events,power,tactics,ack,config]=w;
+  const [tick,phase,clock,half,score,players,ball,selected,stats,events,power,tactics,ack,config,charge]=w;
   return {tick,phase:phases[phase],clock:clock/10,half,score,players:players.map((p,id)=>{
     const [card,role,x,y,vx,vy,dx,dy,stamina,pose,out]=p;
-    return {id,team:id<11?0:1,card:'f'+card,role:roles[role],x,y,vx,vy,dx:dx/10,dy:dy/10,stamina,action:poses[pose],out:Boolean(out)};
+    return {id,team:id<11?0:1,card:'f'+card,role:roles[role],x,y,vx,vy,dx:dx/10,dy:dy/10,stamina,action:poses[pose]??'run',out:Boolean(out)};
   }),ball:{x:ball[0],y:ball[1],z:ball[2],owner:ball[3]},selected,
     stats:[unquantStats(stats[0]),unquantStats(stats[1])],
-  events,power:[power[0]/100,power[1]/100],tactics,ack,config};
+  events,power:[power[0]/100,power[1]/100],charge:charge?[chargeKinds[charge[0]]??null,chargeKinds[charge[1]]??null]:undefined,tactics,ack,config};
 }

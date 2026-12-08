@@ -125,7 +125,7 @@ app.use((error:Error&{status?:number},_req:Request,res:Response,_next:NextFuncti
 const server=createServer(app);
 const io=new Server(server,{maxHttpBufferSize:8192,allowRequest:(req,cb)=>cb(null,!stopping&&(!req.headers.origin||allowed(req.headers.origin,req.headers.host)))});
 const finish=installOnline(io,store,authorize);
-server.listen(port,'0.0.0.0',()=>console.log('Football.io on port '+port+' | progression '+(store?'enabled':'disabled')));
+server.listen(port,'0.0.0.0',()=>console.log('Retro League on port '+port+' | progression '+(store?'enabled':'disabled')));
 async function shutdown(){
   if(stopping)return;
   stopping=true;

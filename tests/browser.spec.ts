@@ -3,20 +3,25 @@ import {test,expect} from '@playwright/test';
 test('clubhouse starts a live practice pitch, charges a shot, pauses and exits',async({page})=>{
   const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
   await page.goto('/');
-  await expect(page.getByRole('heading',{name:'THE PITCH IS YOURS.'})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'RETRO LEAGUE',exact:true})).toBeVisible();
   await page.getByRole('button',{name:/Practice Arena/}).click();
   await expect(page.locator('.field-canvas')).toBeVisible();
   const pitch=page.locator('.field-canvas');
-  await expect.poll(()=>pitch.evaluate((c:HTMLCanvasElement)=>c.toDataURL().length)).toBeGreaterThan(10000);
-  const before=await pitch.evaluate((c:HTMLCanvasElement)=>c.toDataURL());
+  const thumbnail=()=>pitch.evaluate((surface:HTMLCanvasElement)=>{
+    const image=document.createElement('canvas');image.width=64;image.height=36;
+    image.getContext('2d')!.drawImage(surface,0,0,64,36);
+    return image.toDataURL();
+  });
+  await expect.poll(async()=>(await thumbnail()).length,{timeout:12000}).toBeGreaterThan(700);
+  const before=await thumbnail();
   await page.keyboard.down('KeyD');await page.waitForTimeout(480);await page.keyboard.up('KeyD');
-  expect(await pitch.evaluate((c:HTMLCanvasElement)=>c.toDataURL())).not.toBe(before);
+  expect(await thumbnail()).not.toBe(before);
   await page.keyboard.down('KeyK');
   await expect.poll(async()=>parseFloat((await page.locator('.meter.power span').getAttribute('style'))?.split(':')[1]??'0')).toBeGreaterThan(20);
   await page.keyboard.up('KeyK');
   await page.keyboard.press('Escape');await expect(page.getByRole('heading',{name:'Match paused'})).toBeVisible();
   await page.locator('.match-dialog').getByRole('button',{name:'Leave match'}).click();
-  await expect(page.getByRole('heading',{name:'THE PITCH IS YOURS.'})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'RETRO LEAGUE',exact:true})).toBeVisible();
   expect(errors).toEqual([]);
 });
 test('desktop, phone and tablet widths stay inside the viewport',async({page},info)=>{
@@ -36,6 +41,8 @@ test('landscape touch uses the joystick and holds a shot simultaneously',async({
   await page.goto('/');await page.getByRole('button',{name:/Practice Arena/}).click();
   const joystick=page.locator('.joystick'),shoot=page.getByRole('button',{name:'SHOOT',exact:true});
   await expect(joystick).toBeVisible();await expect(shoot).toBeVisible();
+  await expect(page.locator('.match-screen')).toHaveAttribute('data-quality','Low');
+  expect((await shoot.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   const fire=async(selector:string,id:number)=>{
     await page.locator(selector).evaluate((el,id)=>{
       const r=el.getBoundingClientRect();const handler=el as HTMLElement;
@@ -47,7 +54,52 @@ test('landscape touch uses the joystick and holds a shot simultaneously',async({
   await expect.poll(async()=>parseFloat((await page.locator('.meter.power span').getAttribute('style'))?.split(':')[1]??'0')).toBeGreaterThan(18);
   await expect(shoot).toHaveClass(/held/);
   await page.screenshot({path:test.info().outputPath('landscape-match.png')});
+  await page.locator('[data-control=shot]').evaluate(el=>el.dispatchEvent(new PointerEvent('pointerup',{pointerId:32,pointerType:'touch',bubbles:true})));
+  await expect(shoot).not.toHaveClass(/held/);
+  await page.setViewportSize({width:390,height:844});
+  await expect(joystick).toBeVisible();await expect(shoot).toBeVisible();
+  const bounds=(await shoot.boundingBox())!;
+  expect(bounds.x+bounds.width).toBeLessThanOrEqual(390);
+  expect(bounds.y+bounds.height).toBeLessThanOrEqual(844);
   await context.close();
+});
+
+test('WebKit phone and tablet use the touch graphics settings independently of PC',async({browser,browserName,page})=>{
+  test.skip(browserName!=='webkit','Runs in WebKit with touch and desktop contexts');
+  const useSettings=(settings:{fps:number;quality:string;mobileFps:number;mobileQuality:string})=>
+    localStorage.setItem('football-settings',JSON.stringify(settings));
+  const settings={fps:60,quality:'High',mobileFps:30,mobileQuality:'Low'};
+  for(const viewport of [{width:844,height:390},{width:1024,height:768}]){
+    const context=await browser.newContext({viewport,hasTouch:true,isMobile:true,deviceScaleFactor:2});
+    try{
+      const touch=await context.newPage();await touch.addInitScript(useSettings,settings);
+      await touch.goto('/');await touch.getByRole('button',{name:/Practice Arena/}).click();
+      const match=touch.locator('.match-screen');
+      await expect(match).toHaveAttribute('data-quality','Low');
+      await expect(match).toHaveAttribute('data-fps','30');
+      await expect(touch.locator('[data-player-name]')).toBeVisible();
+      expect((await touch.getByRole('button',{name:'SHOOT',exact:true}).boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    }finally{await context.close();}
+  }
+  await page.addInitScript(useSettings,settings);await page.goto('/');
+  await page.getByRole('button',{name:/Practice Arena/}).click();
+  await expect(page.locator('.match-screen')).toHaveAttribute('data-quality','High');
+  await expect(page.locator('.match-screen')).toHaveAttribute('data-fps','60');
+});
+
+test('featured practice selects the real athlete and the drills remain available',async({page,browserName})=>{
+  test.skip(browserName!=='chromium','Featured practice is covered once');
+  await page.goto('/');
+  await page.getByRole('button',{name:/Featured Players/}).click();
+  await expect(page.getByRole('button',{name:/Chloë Kelly.*Arsenal Women/})).toBeVisible();
+  await page.getByRole('button',{name:/Jamal Musiala/}).click();
+  await expect(page.locator('[data-player-name]')).toHaveText('10 Musiala');
+  await page.getByRole('button',{name:'Drills',exact:true}).click();
+  await page.getByRole('button',{name:/Rainbow flick/}).click();
+  await expect(page.getByRole('button',{name:'Reset drill'})).toBeVisible();
+  await page.keyboard.down('Space');await page.keyboard.down('KeyE');
+  try{await expect(page.locator('[data-training]')).toContainText('Completed');}
+  finally{await page.keyboard.up('KeyE');await page.keyboard.up('Space');}
 });
 test('a guest can open a pack, see cards and restore the collection after reload',async({page})=>{
   await page.goto('/');
@@ -62,7 +114,7 @@ test('a guest can open a pack, see cards and restore the collection after reload
   await page.getByRole('button',{name:'Done'}).click();
   await page.reload();
   await expect(page.getByRole('button',{name:'Club coins'})).toHaveText('4,250');
-  await page.getByRole('button',{name:'Collection',exact:true}).click();
+  await page.getByRole('button',{name:'Roster',exact:true}).click();
   await expect(page.locator('.player-card')).not.toHaveCount(0);
 });
 test('two isolated browsers join a private room, synchronize, spectate, and resume a seat',async({browser})=>{
@@ -122,15 +174,60 @@ test('a complete server-run club match grants XP and records the score',async({p
   await page.getByRole('button',{name:'Start match'}).click();
   await expect(page.locator('.field-canvas')).toBeVisible();
   await expect.poll(()=>page.locator('.match-score strong').textContent()).not.toEqual('00:00');
-  await page.keyboard.down('KeyD');
-  await page.waitForTimeout(1650);
-  await page.keyboard.up('KeyD');
-  await page.keyboard.down('KeyA');
-  await page.waitForTimeout(2400);
-  await page.keyboard.up('KeyA');
+  // Exercise several lanes for longer than the 3-second activity requirement.
+  // A single straight run can stall at a touchline or against a defender.
+  for(const key of ['KeyD','KeyS','KeyA','KeyW','KeyD','KeyS']){
+    await page.keyboard.down(key);
+    await page.waitForTimeout(1130);
+    await page.keyboard.up(key);
+  }
   await expect(page.getByRole('heading',{name:'Full-time'})).toBeVisible({timeout:55000});
   await expect(page.locator('[data-reward]')).toContainText('XP');
   await page.getByRole('button',{name:'Return to clubhouse'}).click();
   await page.getByRole('button',{name:/Guest Club Level/}).click();
   await expect(page.getByRole('cell',{name:'Play for Club',exact:true})).toBeVisible();
+});
+test('Retro League plays on Canvas 2D with WebGL disabled and assets present',async({page,browserName})=>{
+  test.skip(browserName!=='chromium','Canvas dependency smoke check');
+  await page.addInitScript(()=>{
+    const get=HTMLCanvasElement.prototype.getContext;
+    Object.defineProperty(HTMLCanvasElement.prototype,'getContext',{value:function(this:HTMLCanvasElement,type:string,...args:unknown[]){
+      return type.startsWith('webgl')?null:Reflect.apply(get,this,[type,...args]);
+    }});
+  });
+  const unsupported:string[]=[];
+  page.on('request',r=>{if(/\.glb(?:$|\?)/.test(r.url()))unsupported.push(r.url());});
+  await page.goto('/');
+  await expect(page).toHaveTitle('Retro League');
+  const portrait=page.locator('.spotlight-player img').first();
+  await portrait.scrollIntoViewIfNeeded();
+  await expect.poll(()=>portrait.evaluate((image:HTMLImageElement)=>image.naturalWidth)).toBe(64);
+  await page.getByRole('button',{name:'Play Kickoff',exact:true}).click();
+  await expect(page.getByLabel('Home kit')).toBeVisible();
+  await page.getByLabel('Away kit').selectOption('alternate');
+  await page.getByRole('button',{name:'Start match'}).click();
+  await expect(page.locator('[data-pitch="2D"]')).toBeVisible();
+  await expect.poll(()=>page.locator('[data-pitch="2D"]').evaluate((c:HTMLCanvasElement)=>c.width)).toBeGreaterThan(360);
+  expect(unsupported).toEqual([]);
+});
+
+test('a season fixture updates standings and persists its result and facilities',async({page,browserName})=>{
+  test.skip(browserName!=='chromium','Season save is covered once');
+  test.setTimeout(75000);
+  await page.goto('/');
+  await page.getByRole('navigation',{name:'Main menu'}).getByRole('button',{name:'Front office'}).click();
+  await page.getByRole('heading',{name:'Medical centre',exact:true}).locator('..').getByRole('button',{name:/Upgrade/}).click();
+  await expect(page.getByRole('meter',{name:'Medical centre level'})).toHaveAttribute('aria-valuenow','1');
+  await page.getByRole('navigation',{name:'Main menu'}).getByRole('button',{name:'Season',exact:true}).click();
+  await expect(page.getByLabel('Fixture schedule').locator('.current')).toContainText('MD 1');
+  await page.getByRole('button',{name:'Match preview',exact:true}).click();
+  await page.getByLabel('Match length').selectOption('30');
+  await page.getByRole('button',{name:'Start match',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'Full-time'})).toBeVisible({timeout:62000});
+  await expect(page.locator('[data-reward]')).toContainText('Fixture saved');
+  await page.getByRole('button',{name:'Return to season',exact:true}).click();
+  await expect(page.getByLabel('Fixture schedule').locator('.current')).toContainText('MD 2');
+  await page.reload();
+  await page.getByRole('navigation',{name:'Main menu'}).getByRole('button',{name:'Standings',exact:true}).click();
+  await expect(page.locator('.career-home td').nth(1)).toHaveText('1');
 });

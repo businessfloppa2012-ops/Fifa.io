@@ -1,19 +1,17 @@
-# Asset and library licensing
+# Retro League art and licensing
 
-## Football.io artwork, data and sound
+- `public/art/retro-kickoff.webp` is an original ImageGen title illustration. The RGB WebP uses a nearest-neighbor 768 × 512 resize of the source output.
+- `art-source/retro/showcase.png` is an original transparent ImageGen source sheet. `python scripts/prepare-showcase.py art-source/retro/showcase.png` produces the public 64 × 100 artwork and 64 × 48 portraits. It hardens alpha, trims each subject and aligns the frames. All four identities are existing fictional card IDs, listed in `src/client/appearance.ts`. The supplied Ronaldo reference stays outside the repository.
+- `src/client/sprites.ts` authors reusable 32 × 32 match animation frames with a fixed foot anchor at (16, 26), 19 motion sets, four facings and a bounded 512-frame runtime atlas. Player appearance, stance and selected details are keyed by existing card identifiers. `src/client/render.ts` draws the field, goals, stands, ball, aim guide and radar. `public/art/retro-mark.svg` is the original crest.
+- `src/client/audio.ts` synthesizes original effects and an optional menu tune. No external recording is required.
+- Pixelify Sans and Inter use the SIL Open Font License. See `public/licenses`. The npm lockfile lists runtime and development libraries.
 
-- `public/art/stadium-hero.webp` is an original illustration made for Football.io with the built-in image generation tool. The prompt is in [Studio prompt](#studio-prompt).
-- `public/art/mark.svg` and the menu icons were drawn for this project. `src/client/render.ts` generates the pitch, player sprites, radar and portraits with Canvas 2D.
-- `src/client/audio.ts` generates short original effects with the Web Audio API.
-- `src/shared/roster.ts` contains invented footballers, clubs, ratings and looks. It includes real country names as geographic labels. No external footballer data, real club marks, celebrity likenesses or third-party sports assets ship with this release.
+The project and art have no declared open source license. Ryan Edwards is the project owner.
 
-## Fonts and libraries
+## ImageGen prompts
 
-- Inter and Barlow Condensed are vendored at build time through Fontsource packages and licensed under SIL Open Font License 1.1. Copies of the font license notices are in `public/licenses`.
-- The npm dependency manifest and lockfile list the libraries. Express, Socket.IO, the libSQL JS client, Vite and TypeScript publish licensing notices in their npm packages. See [Express](https://github.com/expressjs/express), [Socket.IO](https://github.com/socketio/socket.io), [libSQL client](https://github.com/tursodatabase/libsql-client-ts), [Vite](https://github.com/vitejs/vite), [TypeScript](https://github.com/microsoft/TypeScript), and [Playwright](https://github.com/microsoft/playwright).
+Both assets used the built-in ImageGen tool.
 
-No open source license for the Football.io project source or original artwork is declared here. Ryan Edwards is the project owner.
+**Stadium illustration.** Original 3:2 16-bit association-football cover with an amber-kit fictional striker, view from behind a goal, a small city ground with floodlights at dusk, a navy and apricot palette, and space in the upper left for typography. Square-pixel clusters, full bleed, no text or logos.
 
-## Studio prompt
-
-> Create one original widescreen 3:2 landscape painted pixel-art splash image for Football.io, a modern retro 16-bit soccer video game. A three-quarter back view of an athletic fictional footballer with short dark hair wearing a deep teal kit with cool ivory trim and a large clearly blocky cream jersey number 10, running toward a classic black and ivory football in the foreground. He dominates the RIGHT 55 percent of the composition and is fully contained in the frame. Another much smaller coral-jersey defender on the far right in middle distance. Packed European-style fictional stadium at blue hour with layered navy grandstands, violet mist, pink-magenta accent strips and a tower of bright stadium floodlights above upper right. Rich deep navy shadows and controlled saturated teal, violet and neon-periwinkle highlights with the occasional yellow glint. Distinct sharply resolved visible pixel clusters inspired by original 16-bit game box artwork, cinematic perspective, painterly detail within pixel constraints, editorial composition, no blur. Leave the leftmost ~38 percent near-black, empty and atmospheric as a dark seamless backdrop for separately rendered interface text. No added typography, no wordmarks, no logos, no UI, only the single jersey number. Full bleed, no frame or border.
+**Showcase source.** Use the supplied Ronaldo image as a style reference for dark outlines, strong faces, athletic proportions, and shaded kits. Four equal columns with original fictional identities and a shared feet baseline. Turquoise dark-skinned No. 9 with short curls, coral No. 8 with brown side part, orange No. 11 with blonde ponytail, and purple No. 1 goalkeeper with a tapered haircut and gloves. Transparent background, consistent pixel scale, no marks or scenery.
