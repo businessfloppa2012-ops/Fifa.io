@@ -15,7 +15,7 @@ export class Sound {
   }
   play(type:string){
     if(!this.ctx || !this.volume)return;
-    const tones:Record<string,number[]>={Goal:[392,494,587,784],Shot:[152,66],Save:[135,250],Pass:[140,104],Foul:[925,789],
+    const tones:Record<string,number[]>={Goal:[392,494,587,784],Shot:[152,66],Save:[135,250],Pass:[140,104],Foul:[925,789],Whistle:[968,1128], 'Yellow card':[575,680], 'Red card':[820,590,404], 'Penalty saved':[135,250], 'Penalty missed':[160,110],
       Woodwork:[440,183],Kickoff:[740,950], 'Half-time':[831,640], 'Full-time':[650,830,650],pack:[220,330,440,660,880],tap:[310],
       'Training tackle':[125,85],Win:[392,588,784],Loss:[330,262,196],menu:[262,330,392,523,392,330,294,349,440,587,440,349]};
     const notes=tones[type];

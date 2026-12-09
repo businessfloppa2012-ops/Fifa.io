@@ -30,7 +30,7 @@ const paths:Record<string,string>={
 export function icon(name:string,size=20) {return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name]??paths.info}</svg>`;}
 export function esc(v:unknown) {return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));}
 export const nav = [
- {group:'MATCHDAY',items:[['home','Home','home'],['play','Play','play'],['season','Season','target'],['standings','Standings','trophy'],['online','Online','globe']]},
+ {group:'MATCHDAY',items:[['home','Home','home'],['play','Play','play'],['season','Season','target'],['standings','Standings','trophy'],['online','Online','globe'],['academy','Football Academy','info']]},
  {group:'MY CLUB',items:[['squad','My Squad','squad'],['collection','Roster','cards'],['recruit','Recruitment','search'],['club','Front office','settings'],['packs','Packs','pack'],['objectives','Objectives','target'],['shop','Stadiums','shop']]},
  {group:'SYSTEM',items:[['profile','Profile','user'],['leaderboard','Leaderboards','trophy'],['settings','Settings','settings'],['credits','Credits','info']]},
 ];
@@ -45,7 +45,7 @@ export function matchOptions(config:Config,privateRoom=false,locked=false){
   ${field('Home club',clubSelect('home',config.teams[0]))}
   ${field('Away club',clubSelect('away',config.teams[1]))}
   ${field('Rules',`<select name="rules">${option('arcade','Arcade · rebound walls',config.classic?'classic':'arcade')}${option('classic','Classic · stoppages and cards',config.classic?'classic':'arcade')}</select>`)}
-  ${field('Match length',`<select name="seconds">${matchDurations.map(n=>option(n,n<60?n+' sec total':n/60+' min total',config.seconds)).join('')}</select>`)}
+  ${field('Match length',`<select name="seconds" aria-label="Match length">${matchDurations.map(n=>option(n,n<60?n+' sec total':n/60+' min total',config.seconds)).join('')}</select>`)}
   ${privateRoom?field('Custom total (seconds)',`<input type="number" name="customSeconds" min="30" max="1200" step="30" placeholder="Optional">`):''}
   ${field('AI difficulty',`<select name="difficulty">${difficultyNames.map((n,i)=>option(i,n,config.difficulty)).join('')}</select>`)}
   ${field('Gameplay',`<select name="gameplay">${Object.keys(gameplayProfiles).map(v=>option(v,v,config.gameplay)).join('')}</select>`)}

@@ -83,6 +83,30 @@ test('close dribble uses two generated walk frames and shows the controlled foot
   await expect.poll(()=>page.evaluate(()=>Array.from((window as unknown as {walkColumns:Set<number>}).walkColumns).sort((a,b)=>a-b))).toEqual([0,64]);
   await page.keyboard.up('KeyD');await page.keyboard.up('KeyQ');
 });
+test('Academy changes its rule preview and runs a playable penalty and event timeline',async({page,browserName})=>{
+  test.skip(browserName==='firefox','Academy is covered in Chromium and WebKit');
+  await page.goto('/?controls=1');
+  await page.getByRole('button',{name:'Football Academy',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'Football Academy'})).toBeVisible();
+  await page.getByLabel('Decision',{exact:true}).selectOption('3');
+  await expect(page.locator('[data-academy-preview]')).toContainText('indirect free kick');
+  await page.locator('[data-academy-line]').fill('670');
+  await expect(page.locator('[data-academy-review]')).toContainText('Onside');
+  const penalty=page.locator('.academy-lesson').filter({has:page.getByRole('heading',{name:'Penalties',exact:true})});
+  await penalty.getByRole('button',{name:'Practise',exact:true}).click();
+  await expect(page.locator('[data-set-piece]')).toContainText(/Hold M1/);
+  await expect(page.locator('.penalty-target')).toBeVisible();
+  const stage=await page.locator('.field-canvas').boundingBox();
+  await page.mouse.move(stage!.x+stage!.width/2,stage!.y+stage!.height/2);
+  await page.keyboard.down('KeyD');await page.mouse.down();
+  await expect.poll(async()=>(await state(page)).power).toBeGreaterThan(.2);
+  await page.keyboard.up('KeyD');await page.mouse.up();
+  await expect.poll(async()=>(await state(page)).shots).toBe(1);
+  await page.keyboard.press('Escape');
+  if(await page.getByRole('button',{name:'Pause or open match menu'}).isVisible()&&!(await page.getByRole('button',{name:'Match events',exact:true}).isVisible()))await page.keyboard.press('Escape');
+  await page.getByRole('button',{name:'Match events',exact:true}).click();
+  await expect(page.locator('.match-events')).toContainText('Penalty taken');
+});
 test('desktop, phone and tablet widths stay inside the viewport',async({page},info)=>{
   await page.goto('/');
   await page.evaluate(()=>document.fonts.ready);

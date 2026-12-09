@@ -115,7 +115,15 @@ test('classic touchline creates a throw-in and Arcade rebounds', () => {
     const game=new Match({practice:true,classic});
     Object.assign(game.ball,{owner:-1,x:500,y:2,vy:-250});
     game.step();
+    assert.equal(game.phase,'In play');
+    assert.ok(game.ball.y<0,'the ball overlaps the line');
+    game.step();
     assert.equal(game.phase,classic?'Throw-in':'In play');
+    if(classic){
+      const event=game.events.at(-1)!;
+      assert.equal(event.decision?.restart?.side,1);
+      assert.equal(event.decision?.restart?.spot.y,0);
+    }
     if(!classic) assert.ok(game.ball.vy>0);
   }
 });
@@ -175,6 +183,63 @@ test('a goalkeeper collects a reachable shot and the wire format preserves match
   assert.ok(Math.abs(roundTrip.players[0].x-state.players[0].x)<=.5);
   assert.ok(JSON.stringify(packet).length<JSON.stringify(state).length*.5);
 });
+test('throw-in holds the ball over the line until release and uses an overhead throw',()=>{
+  const match=new Match({practice:true,practiceRestart:'Throw-in'});
+  while(!match.snapshot().restart?.ready)match.step();
+  assert.equal(match.phase,'Throw-in');
+  const p=match.players[match.snapshot().restart!.taker];
+  assert.ok(p.y<0);
+  for(let i=0;i<18;i++)match.step([{...blank(),bits:buttons.pass,x:1,y:1},blank()]);
+  assert.equal(match.ball.owner,-1);
+  assert.ok(match.power[0]>.4);
+  match.step([blank(),blank()]);
+  assert.equal(match.phase,'In play');
+  assert.ok(match.ball.vy>100&&match.ball.vz>55);
+  assert.equal(p.action,'throw');
+  assert.equal(unpackState(packState(match.snapshot())).players[p.id].action,'throw');
+});
+test('defending a penalty holds the keeper on the goal line and responds to a dive',()=>{
+  const match=new Match({practice:true,practiceRestart:'Penalty',practiceDefense:true});
+  while(!match.snapshot().restart?.ready)match.step();
+  const keeper=match.players[0];
+  for(let i=0;i<12;i++)match.step([{...blank(),x:1},blank()]);
+  assert.equal(keeper.x,0);
+  assert.ok(keeper.y>FIELD.h/2);
+  assert.equal(match.ball.owner,-1);
+  while(match.phase==='Penalty')match.step();
+  match.step([{...blank(),bits:buttons.sprint,x:-1,y:-1},blank()]);
+  assert.equal(keeper.action,'dive');
+  assert.ok(keeper.vy<0);
+});
+test('an excessive slide from behind produces a direct red and removes the player',()=>{
+  const match=new Match({practice:true});
+  const tackler=match.players[match.selected[0]],victim=match.players[match.selected[1]];
+  Object.assign(tackler,{x:600,y:340,dx:1,dy:0,vx:145});
+  Object.assign(victim,{x:617,y:340,dx:1,dy:0,vx:0});
+  Object.assign(match.ball,{x:620,y:340,owner:victim.id,last:victim.id});
+  match.step([{...blank(),bits:buttons.slide,modern:true,x:1},blank()]);
+  assert.equal(tackler.out,true);
+  assert.equal(tackler.yellow,0);
+  assert.match(match.events.find(event=>event.type==='Red card')!.decision!.reason,/Excessive force/);
+});
+test('tied knockout matches reach extra time and then a shootout',()=>{
+  const match=new Match({knockout:true,local:true,seconds:30});
+  for(let i=0;i<5000&&!match.snapshot().shootout;i++)match.step([blank(),blank()]);
+  assert.equal(match.half,4);
+  assert.ok(match.events.some(event=>event.type==='Extra time'));
+  assert.ok(match.events.some(event=>event.type==='Extra-time interval'));
+  assert.ok(match.snapshot().shootout);
+});
+test('a whole shootout runs to a winner without changing the regulation score',()=>{
+  const match=new Match({shootout:true});
+  for(let i=0;i<13000&&match.phase!=='Full-time';i++)match.step();
+  const state=unpackState(packState(match.snapshot()));
+  assert.equal(state.phase,'Full-time');
+  assert.ok(state.shootout?.winner===0||state.shootout?.winner===1);
+  assert.deepEqual(state.score,[0,0]);
+  assert.equal(state.events.at(-1)?.type,'Shootout victory');
+  assert.ok(Math.abs(state.shootout.results[0].length-state.shootout.results[1].length)<=1);
+});
 test('a sprint reversal keeps momentum and the ball follows with a separate velocity',()=>{
   const game=new Match({practice:true});
   const p=game.players[game.selected[0]];
@@ -233,6 +298,11 @@ test('a manual pass can still put a receiver offside',()=>{
   for(let tick=0;tick<100&&game.phase==='In play';tick++){setup();game.step([blank(),blank()]);}
   assert.equal(game.phase,'Offside');
   assert.equal(game.stats[0].complete,0);
+  const call=unpackState(packState(game.snapshot())).events.at(-1)!;
+  assert.equal(call.decision?.review?.attacker.x,796);
+  assert.equal(call.decision?.review?.line,708);
+  assert.equal(call.decision?.restart?.side,1);
+  assert.ok(Number(call.decision?.review?.tick)<call.tick);
 });
 test('assisted passing selects the onside option ahead of an offside runner',()=>{
   const game=new Match({practice:true,classic:true,passing:'Assisted'});

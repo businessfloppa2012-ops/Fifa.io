@@ -27,7 +27,7 @@ function config(raw:unknown,mode:Mode):Config {
   return {...defaultConfig, seconds:durationOK?p.seconds as number:defaultConfig.seconds,
     difficulty:good(p.difficulty)?clamp(p.difficulty,0,5):defaultConfig.difficulty, classic:typeof p.classic==='boolean'?p.classic:defaultConfig.classic,teams,
     weather:p.weather==='Rain'||p.weather==='Snow'?p.weather:'Clear',stadium:p.stadium==='Sunset Bowl'?'Sunset Bowl':'Night Park',
-    offside:p.offside!==false,fouls:p.fouls!==false,assist:p.assist!==false,
+    offside:p.offside!==false,fouls:p.fouls!==false,assist:p.assist!==false,shootout:mode==='private'&&p.shootout===true,knockout:mode==='private'&&p.knockout===true,
     gameplay:p.gameplay==='Arcade'||p.gameplay==='Competitive'?p.gameplay:'Authentic',
     passing:p.passing==='Assisted'||p.passing==='Semi'||p.passing==='Manual'?p.passing:undefined,
     shooting:p.shooting==='Assisted'||p.shooting==='Semi'||p.shooting==='Manual'?p.shooting:undefined};

@@ -79,11 +79,11 @@ export class FootballerSprites {
     const gait=moving?this.atlas(art.walk,kit,striped,6,true):undefined;
     const strike=pose==='pass'||pose==='shot'||pose==='volley'||pose==='bicycle'||pose==='tackle';
     const neutral=pose==='idle'||pose==='ready'||pose==='catch'||pose==='celebrate';
-    let slice=longAction?(frame===0?2:3):moving?(frame%2===0?1:2):strike?2:neutral?0:dribbling?2:1;
+    let slice=longAction?(frame===0?2:3):moving?(frame%2===0?1:2):strike?(frame===0?0:frame>=3?0:2):neutral?0:dribbling?2:1;
     let source=base;
     if(extra){
       if((pose==='celebrate'||highSave)&&frame>0){source=extra;slice=3;}
-      else if((strike&&frame>0)||pose==='catch'){source=extra;slice=2;}
+      else if((strike&&frame>0&&frame<3)||pose==='catch'){source=extra;slice=2;}
       else if((neutral||moving||pose==='jockey')&&vertical){
         source=extra;slice=facing==='down'?0:1;
       }

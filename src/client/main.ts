@@ -15,6 +15,7 @@ import type {FeaturedPlayer} from '../shared/featured.ts';
 import {division,objectives,packs,price} from '../shared/economy.ts';
 import type {Profile} from '../shared/economy.ts';
 import {Sound} from './audio.ts';
+import {academyDecision,academyOffside,academyView} from './academy.ts';
 import {playerLabelModes,MatchScreen} from './game.ts';
 import type {LocalPresentation,Settings} from './game.ts';
 import {bindingLabel,bindingName,bindings,defaultTouchSkills,migrateBindings} from './input.ts';
@@ -228,6 +229,7 @@ function view():string{
     case 'leaderboard':return leaderboardView();
     case 'profile':return profileView();
     case 'settings':return settingsView();
+    case 'academy':return academyView(settings.keys);
     case 'shop':return shopView();
     case 'credits':return section('Credits','An independent football game.')+`<article class="panel prose"><h2>Retro League</h2><p>Created and owned by Ryan Edwards.</p><h3>Artwork and audio</h3><p>Original fictional clubs, generated showcase artwork, individually drawn animation frames and synthesized game sound.</p><h3>Technology</h3><p>Canvas 2D, TypeScript, Vite, Express, Socket.IO and libSQL. Inter and Pixelify Sans use the SIL Open Font License.</p></article>`;
     default:return modes();
@@ -409,7 +411,7 @@ function setupDialog(kind:string){
   if(kind==='season'&&!fixture)return;
   const config:Config=fixture?{...setup,teams:[fixture.home,fixture.away]}:setup;
   const local=kind!=='private'&&kind!=='solo';
-  show(title,`<form data-form="setup" data-kind="${kind}">${local?`<div class="preview-score" data-preview>${previewClubs(config.teams,fixture?careerForm(c).slice(-3).join(' '):'')}</div>`:''}${matchOptions(config,kind==='private',fixture!==undefined)}${local?`<div class="form-grid">${field('Home kit',kitSelect('homeKit'))}${field('Away kit',kitSelect('awayKit'))}</div>`:''}${kind==='local'?'<p>Player 2 uses a second gamepad or the number pad (8 / 4 / 2 / 6 to move, 1 to pass, 3 to shoot).</p>':''}
+  show(title,`<form data-form="setup" data-kind="${kind}">${local?`<div class="preview-score" data-preview>${previewClubs(config.teams,fixture?careerForm(c).slice(-3).join(' '):'')}</div>`:''}${matchOptions(config,kind==='private',fixture!==undefined)}${kind==='private'?field('Match type',`<select name="matchType"><option value="match">Full match</option><option value="knockout">Knockout match</option><option value="shootout">Penalty shootout</option></select>`):''}${local?`<div class="form-grid">${field('Home kit',kitSelect('homeKit'))}${field('Away kit',kitSelect('awayKit'))}</div>`:''}${kind==='local'?'<p>Player 2 uses a second gamepad or the number pad (8 / 4 / 2 / 6 to move, 1 to pass, 3 to shoot).</p>':''}
   <div class="row modal-actions"><button class="btn primary" type="submit">${icon(kind==='private'?'lock':'play',18)}${kind==='private'?'Create room':'Start match'}</button></div></form>`,true);
 }
 function kitSelect(name:string){return `<select name="${name}"><option value="primary">Primary</option><option value="alternate">Alternate</option></select>`;}
@@ -418,6 +420,7 @@ function previewClubs(teams:[number,number],form=''){
     `<small class="preview-context">Formation ${squad.formation}${form?' · Form '+form:''}</small>`;
 }
 function startOffline(config:Partial<Config>,featured?:FeaturedPlayer,local?:LocalPresentation){
+  if(config.practice)config={...config,shootout:false,knockout:false};
   closeModal();sound.init();sound.play('Kickoff');
   const athlete=config.practicePlayer?byId.get(config.practicePlayer):undefined;
   const slot=athlete?{GK:0,FB:1,CB:2,CM:6,WG:10,ST:9}[athlete.position]:-1;
@@ -479,6 +482,12 @@ async function action(value:string){
   if(cmd==='drawer'){drawer=!drawer;render();return;}
   if(cmd==='modal-close'){closeModal();return;}
   if(cmd==='setup'){setupDialog(arg);return;}
+  if(cmd==='academy-demo'){document.getElementById('academy-'+arg)?.scrollIntoView({block:'start'});return;}
+  if(cmd==='academy'){
+    const practiceRestart=arg.startsWith('penalty')?'Penalty':arg==='corner'?'Corner':arg==='throw-in'?'Throw-in':'Free kick';
+    startOffline({...setup,classic:true,practice:true,practiceRestart,practiceDefense:arg==='penalty-defense',difficulty:1});return;
+  }
+  if(cmd==='shootout'){startOffline({...setup,practice:false,shootout:true,classic:true});return;}
   if(cmd==='practice'){startOffline({...setup,stadium:selectedStadium,practice:true,difficulty:0,assist:settings.assist,passing,shooting});return;}
   if(cmd==='practice-card'&&byId.get(arg)?.art){
     startOffline({...setup,stadium:selectedStadium,practice:true,practicePlayer:arg,practicePalette:extra==='club'?'club':'national',difficulty:0,assist:settings.assist,passing,shooting});return;
@@ -619,7 +628,7 @@ document.addEventListener('submit',e=>{
       const choice=data.get('gameplay');
       setup={...defaultConfig,teams,seconds:Number(data.get('customSeconds')||data.get('seconds')),difficulty:Number(data.get('difficulty')),classic:data.get('rules')==='classic',
         stadium:data.get('stadium') as Config['stadium'],weather:data.get('weather') as Config['weather'],offside:rules==='both'||rules==='offside',
-        fouls:rules==='both'||rules==='fouls',assist:settings.assist,passing,shooting,gameplay:choice==='Competitive'||choice==='Arcade'?choice:'Authentic'};
+        fouls:rules==='both'||rules==='fouls',shootout:mode==='private'&&data.get('matchType')==='shootout',knockout:mode==='private'&&data.get('matchType')==='knockout',assist:settings.assist,passing,shooting,gameplay:choice==='Competitive'||choice==='Arcade'?choice:'Authentic'};
       if(mode==='private'||mode==='solo'&&!browserClub()){
         if(mode==='solo')setProfile((await api<{profile:Profile}>('squad',squad)).profile);
         await onlineEvent('open',{mode,config:setup});closeModal();if(mode==='private')navigate('online');
@@ -652,6 +661,9 @@ document.addEventListener('submit',e=>{
 });
 document.addEventListener('input',e=>{
   const target=e.target as HTMLInputElement;
+  if(target.hasAttribute('data-academy-line')){
+    const review=document.querySelector('[data-academy-review]');if(review)review.innerHTML=academyOffside(Number(target.value));
+  }
   if(target.id==='squad-name')squad.name=target.value;
   if(target.id==='card-search'){filter.search=target.value;filter.page=0;refreshCollection();}
   if(target.type==='range'&&target.dataset.setting){
@@ -661,6 +673,9 @@ document.addEventListener('input',e=>{
 });
 document.addEventListener('change',e=>{
   const target=e.target as HTMLSelectElement;
+  if(target.hasAttribute('data-academy-decision')){
+    const preview=document.querySelector('[data-academy-preview]');if(preview)preview.innerHTML=academyDecision(Number(target.value));
+  }
   if(target.name==='home'||target.name==='away'){
     const form=target.form,preview=form?.querySelector('[data-preview]');
     if(form&&preview){const values=new FormData(form);preview.innerHTML=previewClubs([Number(values.get('home')),Number(values.get('away'))]);}

@@ -6,7 +6,7 @@ type Point=readonly [number,number];
 type Ctx=CanvasRenderingContext2D;
 export type Kit={main:string;shade:string;shorts:string};
 export type Facing='left'|'right'|'up'|'down';
-export type Pose='idle'|'walk'|'run'|'sprint'|'jockey'|'pass'|'shot'|'roll'|'rainbow'|'heel'|'header'|'volley'|'bicycle'|'tackle'|'slide'|'ready'|'catch'|'dive'|'balance'|'celebrate'|'stepover'|'roulette'|'elastico'|'dragBack'|'fakeShot'|'croqueta'|'sombrero';
+export type Pose='idle'|'walk'|'run'|'sprint'|'jockey'|'pass'|'shot'|'roll'|'rainbow'|'heel'|'header'|'volley'|'bicycle'|'tackle'|'slide'|'ready'|'catch'|'dive'|'balance'|'celebrate'|'stepover'|'roulette'|'elastico'|'dragBack'|'fakeShot'|'croqueta'|'sombrero'|'throw';
 type Frame=readonly [Point,Point,Point,Point,number,number];
 export const SPRITE={width:32,height:32,footX:16,footY:26} as const;
 const ink='#182239', white='#fff2d1';
@@ -20,6 +20,7 @@ export const clips:Record<Pose,{fps:number;loop:boolean;contact?:number;frames:r
   run:{fps:12,loop:true,frames:[[[-6,0],[3,-3],[-7,-9],[6,-12],1,0],[[-3,0],[2,-1],[-5,-9],[6,-7],1,1],[[4,-3],[-5,0],[-6,-12],[7,-9],1,0],[[2,-1],[-3,0],[-6,-8],[6,-9],1,1]]},
   sprint:{fps:16,loop:true,frames:[[[-7,-1],[5,-4],[-7,-7],[8,-13],2,1],[[-4,0],[4,-3],[-5,-9],[7,-10],2,2],[[6,-4],[-6,0],[-8,-13],[7,-7],3,1],[[3,-3],[-4,0],[-7,-10],[6,-9],2,2]]},
   jockey:{fps:8,loop:true,frames:[[[-5,0],[5,0],[-8,-10],[7,-10],0,-1],[[-6,0],[3,0],[-8,-10],[8,-9],-1,-1]]},
+  throw:{fps:12,loop:false,contact:1,frames:[[[-3,0],[4,0],[-4,-23],[5,-24],-1,0],[[-3,0],[5,0],[5,-23],[8,-22],2,0],[[0,0],[4,0],[8,-12],[9,-13],3,0],idle]},
   pass:{fps:15,loop:false,contact:1,frames:[[[-4,0],[2,-2],[-7,-10],[5,-8],-1,0],[[-4,0],[8,-4],[-7,-13],[4,-10],1,0],idle]},
   shot:{fps:14,loop:false,contact:1,frames:[[[-5,0],[-1,-4],[-9,-11],[7,-10],-2,0],[[-3,0],[11,-7],[-7,-13],[5,-7],2,1],[[2,0],[7,-3],[-7,-10],[5,-11],3,0],idle]},
   roll:{fps:11,loop:false,contact:1,frames:[idle,[[-5,0],[6,-2],[-8,-9],[8,-9],-1,0],[[0,0],[6,0],[-6,-9],[9,-8],2,0]]},
@@ -45,7 +46,7 @@ export const clips:Record<Pose,{fps:number;loop:boolean;contact?:number;frames:r
 };
 const actions:Partial<Record<Snapshot['players'][number]['action'],Pose>>={kick:'pass',shot:'shot',roll:'roll',skill:'stepover',rainbow:'rainbow',heel:'heel',
   roulette:'roulette',elastico:'elastico',dragBack:'dragBack',fakeShot:'fakeShot',croqueta:'croqueta',sombrero:'sombrero',
-  header:'header',volley:'volley',bicycle:'bicycle',tackle:'tackle',slide:'slide',catch:'catch',dive:'dive',parry:'dive',balanceLeft:'balance',balanceRight:'balance',jockey:'jockey',celebrate:'celebrate'};
+  throw:'throw',header:'header',volley:'volley',bicycle:'bicycle',tackle:'tackle',slide:'slide',catch:'catch',dive:'dive',parry:'dive',balanceLeft:'balance',balanceRight:'balance',jockey:'jockey',celebrate:'celebrate'};
 export function poseFor(p:Snapshot['players'][number]):Pose{
   if(actions[p.action])return actions[p.action]!;
   const speed=p.vx*p.vx+p.vy*p.vy;
