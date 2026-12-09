@@ -292,7 +292,7 @@ export class MatchScreen {
         }
         this.lastEvent=Math.max(this.lastEvent,ev.tick);
       }
-      const notice=this.disconnected || (this.replay?'INSTANT REPLAY · 0.5×':s.keeperCountdown?'Goalkeeper · '+s.keeperCountdown+' s':now<this.toastUntil?this.recent:s.phase==='In play'?'':s.phase);
+      const notice=this.disconnected || (this.replay?'INSTANT REPLAY · 0.5×':s.keeperCountdown?'Goalkeeper · '+s.keeperCountdown+' s':now<this.toastUntil?this.recent:s.phase==='In play'||s.restart?'':s.phase);
       const hud=[s.score,s.phase,Math.floor(s.clock),s.selected,Math.round(s.players[s.selected[this.side]]?.stamina??0),Math.round(s.power[this.side]*100),s.tactics[this.side],notice].join('|');
       if(hud!==this.hud){this.hud=hud;this.renderHud(s,notice);}
     }
@@ -358,6 +358,7 @@ export class MatchScreen {
     this.setPieceHud.hidden=!piece||this.paused||this.result;
     this.seriesHud.hidden=!s.shootout||this.paused||this.result;
     const series=s.shootout;
+    this.screen.classList.toggle('in-shootout',Boolean(series));
     const seriesKey=series?[series.turn,series.taker,...series.results].join('|'):'';
     if(seriesKey!==this.seriesKey){this.seriesKey=seriesKey;this.seriesHud.innerHTML=shootoutBoard(s,this.side);}
     if(!piece||this.setPieceHud.hidden){this.restartKey='';return;}

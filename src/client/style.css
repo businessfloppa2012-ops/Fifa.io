@@ -430,3 +430,8 @@ kbd {color:var(--lime);background:#303249;border:1px solid #4a4d6b;border-radius
 .academy-demo output{display:block;margin:10px 0;color:#ffe092}
 @media(max-width:600px){.referee-banner{left:8px;top:44px;padding:7px;width:min(70%,280px);grid-template-columns:24px 1fr}.ref-signal{height:32px}.series-hud{right:8px;top:44px}.set-piece-hud{bottom:25%;width:min(66%,340px)}}
 @media(max-height:430px) and (orientation:landscape){.referee-banner{top:42px;width:234px;padding:6px}.referee-banner p{font-size:10px}.referee-banner strong{font-size:14px}.set-piece-hud{bottom:8%;padding:5px}.series-hud{top:42px}}
+
+.in-shootout .match-score{display:none}
+.in-shootout .series-hud{top:8px;left:50%;right:auto;transform:translateX(-50%);width:min(49%,270px)}
+.in-shootout .referee-banner{top:16px}
+@media(max-width:640px){.in-shootout .referee-banner{top:119px}}
