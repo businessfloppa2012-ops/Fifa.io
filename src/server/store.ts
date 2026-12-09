@@ -8,6 +8,8 @@ import {defaultSheet} from '../shared/match.ts';
 import type {Sheet,Side,Snapshot} from '../shared/match.ts';
 import {draw,objectives,packs,price} from '../shared/economy.ts';
 import type {Profile} from '../shared/economy.ts';
+import {participation,train,trainings,untrained} from '../shared/development.ts';
+import type {Development,Training} from '../shared/development.ts';
 const derive=promisify(scrypt);
 const digest=(token:string)=>createHash('sha256').update(token).digest('hex');
 const day=86400000;
@@ -27,8 +29,10 @@ export class Store {
   static async open(url:string,authToken?:string){
     if(url.startsWith('file:') && url!=='file::memory:') await mkdir('data',{recursive:true});
     const db=createClient({url,authToken});
-    const sql=await readFile(new URL('../../migrations/001_initial.sql',import.meta.url),'utf8');
-    await db.executeMultiple(sql);
+    for(const name of ['001_initial.sql','002_footballer_development.sql']){
+      const sql=await readFile(new URL('../../migrations/'+name,import.meta.url),'utf8');
+      await db.executeMultiple(sql);
+    }
     const stmts=roster.map(c=>({sql:'INSERT INTO player_definitions(id,definition) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET definition=excluded.definition',args:[c.id,JSON.stringify(c)]}));
     for(let i=0;i<stmts.length;i+=65)await db.batch(stmts.slice(i,i+65),'write');
     return new Store(db);
@@ -97,25 +101,32 @@ export class Store {
   }
   async logout(token?:string){if(token)await this.db.execute({sql:'DELETE FROM sessions WHERE digest=?',args:[digest(token)]});}
   async profile(id:string):Promise<Profile>{
-    const [account,inventory,squads,records,summary, claims]=await this.db.batch([
+    const [account,inventory,squads,records,summary,claims,training]=await this.db.batch([
       {sql:'SELECT username,password IS NULL AS guest,coins,xp,rating,best FROM users WHERE id=?',args:[id]},
       {sql:'SELECT card_id,quantity FROM inventory WHERE user_id=?',args:[id]},
       {sql:'SELECT label,formation,tactic,lineup FROM squads WHERE user_id=?',args:[id]},
       {sql:'SELECT m.*,p.side,p.coins,p.xp,p.rating_delta FROM match_users p JOIN matches m ON m.id=p.match_id WHERE p.user_id=? ORDER BY m.created DESC LIMIT 12',args:[id]},
       {sql:'SELECT COUNT(*) AS played,SUM(goals>against) AS wins,SUM(goals=against) AS draws,SUM(goals) AS goals,SUM(against) AS against FROM (SELECT CASE p.side WHEN 0 THEN m.score0 ELSE m.score1 END AS goals,CASE p.side WHEN 0 THEN m.score1 ELSE m.score0 END AS against FROM match_users p JOIN matches m ON m.id=p.match_id WHERE p.user_id=?)',args:[id]},
       {sql:'SELECT objective_id FROM achievements WHERE user_id=?',args:[id]},
+      {sql:'SELECT card_id,xp,boosts FROM footballer_development WHERE user_id=?',args:[id]},
     ],'read');
     const a=account.rows[0],s=squads.rows[0],tot=summary.rows[0];
     if(!a)throw new ApiError(401,'Sign in to continue.');
     return {username:String(a.username),guest:Boolean(a.guest),coins:Number(a.coins),xp:Number(a.xp),rating:Number(a.rating),best:Number(a.best),
       inventory:Object.fromEntries(inventory.rows.map(r=>[String(r.card_id),Number(r.quantity)])),
+      development:Object.fromEntries(training.rows.map(r=>[String(r.card_id),{xp:Number(r.xp),boosts:JSON.parse(String(r.boosts))}])),
       squad:{name:String(s.label),formation:s.formation as Sheet['formation'],tactic:s.tactic as Sheet['tactic'],ids:JSON.parse(String(s.lineup))},
       history:records.rows.map(r=>({id:String(r.id),mode:String(r.mode),for:Number(r.side?r.score1:r.score0),against:Number(r.side?r.score0:r.score1),coins:Number(r.coins),xp:Number(r.xp),rating:Number(r.rating_delta),date:Number(r.created)})),
       claims:claims.rows.map(r=>String(r.objective_id)),played:Number(tot.played),wins:Number(tot.wins),draws:Number(tot.draws),goals:Number(tot.goals),against:Number(tot.against),collected:inventory.rows.length};
   }
   async sheet(id:string):Promise<Sheet>{
-    const {rows}=await this.db.execute({sql:'SELECT formation,tactic,lineup FROM squads WHERE user_id=?',args:[id]});
-    const s=rows[0];return s?{formation:s.formation as Sheet['formation'],tactic:s.tactic as Sheet['tactic'],ids:JSON.parse(String(s.lineup))}:defaultSheet;
+    const [squad,training]=await this.db.batch([
+      {sql:'SELECT formation,tactic,lineup FROM squads WHERE user_id=?',args:[id]},
+      {sql:'SELECT card_id,xp,boosts FROM footballer_development WHERE user_id=?',args:[id]},
+    ],'read');
+    const s=squad.rows[0];
+    return s?{formation:s.formation as Sheet['formation'],tactic:s.tactic as Sheet['tactic'],ids:JSON.parse(String(s.lineup)),
+      development:Object.fromEntries(training.rows.map(r=>[String(r.card_id),{xp:Number(r.xp),boosts:JSON.parse(String(r.boosts))}]))}:defaultSheet;
   }
   async squad(id:string,body:Record<string,unknown>){
     const name=required(body.name,/^[\p{L}\p{N} _-]{1,24}$/u,'Choose a squad name of 1–24 characters.');
@@ -128,6 +139,19 @@ export class Store {
       const owned=new Set(rows.map(r=>r.card_id));
       if(ids.some(value=>!owned.has(value)))throw new ApiError(400,'Your lineup contains a card you do not own.');
       await tx.execute({sql:'UPDATE squads SET label=?,formation=?,tactic=?,lineup=? WHERE user_id=?',args:[name,formation,tactic,JSON.stringify(ids),id]});
+    });
+  }
+  async upgrade(id:string,cardId:unknown,rawField:unknown,expected:unknown){
+    const card=typeof cardId==='string'?byId.get(cardId):undefined,field=rawField as Training;
+    if(!card||!trainings.includes(field)||!Number.isInteger(expected))throw new ApiError(400,'Choose a footballer and valid attribute.');
+    return this.write(async tx=>{
+      const {rows}=await tx.execute({sql:'SELECT xp,boosts FROM footballer_development WHERE user_id=? AND card_id=?',args:[id,card.id]});
+      const row=rows[0];
+      const state:Development=row?{xp:Number(row.xp),boosts:JSON.parse(String(row.boosts))}:untrained;
+      if((state.boosts[field]??0)!==expected)throw new ApiError(409,'This footballer has changed. Reopen the development screen.');
+      const next=train(card,state,field);
+      if(!next)throw new ApiError(409,'This upgrade is unavailable.');
+      await tx.execute({sql:'UPDATE footballer_development SET boosts=? WHERE user_id=? AND card_id=?',args:[JSON.stringify(next.boosts),id,card.id]});
     });
   }
   async buy(id:string,kind:'pack'|'recruit'|'exchange',rawItem:unknown,rawKey:unknown) {
@@ -192,6 +216,9 @@ export class Store {
         await tx.execute({sql:'UPDATE users SET coins=coins+?,xp=xp+?,rating=MAX(100,rating+?),best=MAX(best,rating+?) WHERE id=?',args:[coins,xp,rating,rating,actor.id]});
         await tx.execute({sql:'INSERT INTO match_users VALUES(?,?,?,?,?,?)',args:[id,actor.id,side,coins,xp,rating]});
         await tx.execute({sql:'INSERT INTO currency_transactions VALUES(?,?,?,?,?,?)',args:[actor.id,'match:'+id,'match',coins,'{}',now]});
+        for(const player of participation(s,side))await tx.execute({sql:`INSERT INTO footballer_development(user_id,card_id,xp)
+          SELECT user_id,card_id,? FROM inventory WHERE user_id=? AND card_id=?
+          ON CONFLICT(user_id,card_id) DO UPDATE SET xp=xp+excluded.xp`,args:[player.xp,actor.id,player.id]});
       }
     });
   }

@@ -18,7 +18,7 @@ The baseline build passed 19 unit tests and 19 browser cases, with 11 browser pr
 
 ## Performance and verification
 
-`npm run build`, `npm test`, `npm run test:e2e` and `npm run bench` cover the production bundle, match and persistence tests, browser interactions, and server tick budget. The baseline server benchmark and the redesign use the same match logic for the benchmark path. A local run across 20 matches measured a 1.20 ms p95 server step and 1,104-byte mean snapshots.
+`npm run build` succeeded. `npm test` passed 22 tests. `npm run test:e2e` passed 20 browser cases with 13 project-specific skips. The final `npm run bench` measured a 1.01 ms p95 server step across 20 matches and 1,104-byte mean snapshots.
 
 `node scripts/profile-renderers.mjs` counts completed Canvas draws during 4.2 seconds of steering on Windows. These are local desktop browser and device layout emulations.
 
@@ -36,3 +36,7 @@ The prior Windows WebKit moving samples were 8.6 and 7.3 FPS in phone and tablet
 The supplied images informed sprite readability and the compact season and roster layouts. The linked video's title and listing were accessible. The full video was not reviewed. [The Beginning of Retro Bowl](https://www.youtube.com/watch?v=Lv5DRKqheDQ)
 
 The first showcase batch uses existing fictional players. The existing named practice profiles are restricted to loopback use. The requested licensed real-world collection, distinct historical editions, additional full-body artwork, signature celebrations for specific players, multi-angle online replays and fuller stadium cutscenes remain open. See [the art source notes](../ASSETS.md).
+
+## Deployment
+
+The local redesign commit is `b7745f4`. The release commit `4de16e90` has the same tree and the former production commit as its parent, keeping the retired local art history outside production. GitHub advanced `main` by fast-forward. Render marked `4de16e90` live and `/health` and `/api/capabilities` returned that revision. A browser loaded the homepage, the new showcase and a charged shot without errors, then two isolated browser sessions joined a private match and reconnected. The service continues to report progression and ranked play disabled. Its database configuration was preserved. [Live Retro League](https://fifa-io.onrender.com/)

@@ -97,6 +97,10 @@ app.post('/api/logout',async(req,res)=>{
 app.post('/api/squad',async(req,res)=>{
   const actor=await identity(req);await db().squad(actor.id,req.body??{});res.json({profile:await db().profile(actor.id)});
 });
+app.post('/api/upgrade',async(req,res)=>{
+  const actor=await identity(req);await db().upgrade(actor.id,req.body?.card,req.body?.field,req.body?.expected);
+  res.json({profile:await db().profile(actor.id)});
+});
 for(const kind of ['pack','recruit','exchange'] as const)app.post('/api/'+kind,async(req,res)=>{
   const actor=await identity(req);
   const result=await db().buy(actor.id,kind,req.body?.item,req.body?.key);

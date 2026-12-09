@@ -1,5 +1,6 @@
 import {rarities,roster} from './roster.ts';
 import type {Rarity} from './roster.ts';
+import type {Development} from './development.ts';
 export const packs = [
   {id:'touchline',name:'Touchline Pack',price:750,count:3,theme:'teal', odds:[36,48,14,2,0,0,0,0]},
   {id:'floodlight',name:'Floodlight Pack',price:1500,count:3,theme:'purple',odds:[0,46,39,13,1.8,.2,0,0]},
@@ -26,6 +27,7 @@ export const objectives = [
 export interface History {id:string;mode:string;for:number;against:number;coins:number;xp:number;rating:number;date:number;}
 export interface Profile {
   username:string;guest:boolean;coins:number;xp:number;rating:number;best:number; inventory:Record<string,number>;
+  development:Record<string,Development>;
   squad:{name:string;formation:import('./roster.ts').Formation;tactic:import('./roster.ts').Tactic;ids:string[]};
   claims:string[];history:History[];played:number;wins:number;draws:number;goals:number;against:number;collected:number;
 }

@@ -1,6 +1,8 @@
 import {randomBytes,randomInt,randomUUID} from 'node:crypto';
 import type {Server,Socket} from 'socket.io';
-import {Match,STEP,clamp,defaultConfig,defaultSheet,emptyInput} from '../shared/match.ts';
+import {Match,STEP,clamp,defaultConfig,defaultSheet,emptyInput,inputMask} from '../shared/match.ts';
+import {skills,shotModes,touchKicks} from '../shared/actions.ts';
+import type {Skill,ShotMode,TouchKick} from '../shared/actions.ts';
 import {packState} from '../shared/wire.ts';
 import type {Config,Input,Sheet,Side} from '../shared/match.ts';
 import {matchDurations} from '../shared/tempo.ts';
@@ -8,7 +10,7 @@ import {autoLineup,roster} from '../shared/roster.ts';
 import type {Actor,Store} from './store.ts';
 
 type Mode='private'|'casual'|'ranked'|'solo';
-type Seat={name:string;actor?:Actor;token:string;socket?:Socket;last:number;input:Input;ready:boolean;sheet:Sheet;limited:{start:number;count:number};joined:number;queueAt:number};
+type Seat={name:string;actor?:Actor;token:string;socket?:Socket;last:number;input:Input;edges:Input[];ready:boolean;sheet:Sheet;limited:{start:number;count:number};joined:number;queueAt:number};
 type Room={code:string;id:string;mode:Mode;seats:[Seat,Seat?];config:Config;game?:Match;finished?:number;made:number;watchers:Set<string>};
 const aiSheet={...defaultSheet,ids:autoLineup(roster.filter(c=>c.overall>=69&&c.overall<=78)).map(c=>c.id)};
 const textCode=/^[A-F0-9]{6}$/;
@@ -52,7 +54,7 @@ export function installOnline(io:Server,store:Store|undefined,resolve:(cookie:st
       if(seat.socket && seat.socket.id!==socket.id){
         membership.delete(seat.socket.id);void seat.socket.leave(room.code);seat.socket.emit('ended','Seat resumed in another tab.');
       }
-      seat.socket=socket;seat.input={...emptyInput};seat.last=Date.now();
+      seat.socket=socket;seat.input={...emptyInput,cancel:true};seat.edges=[];seat.last=Date.now();
     }else room.watchers.add(socket.id);
     membership.set(socket.id,{room,seat,side});void socket.join(room.code);
     socket.emit('seat',{code:room.code,side:side??null,token:seat?.token,mode:room.mode});
@@ -62,7 +64,7 @@ export function installOnline(io:Server,store:Store|undefined,resolve:(cookie:st
   function start(room:Room){
     if(room.game&&!room.finished)return;
     room.id=randomUUID();room.finished=undefined;
-    for(const seat of room.seats)if(seat){seat.input={...emptyInput};seat.last=Date.now();}
+    for(const seat of room.seats)if(seat){seat.input={...emptyInput};seat.edges=[];seat.last=Date.now();}
     room.game=new Match(room.config,[room.seats[0].sheet,room.seats[1]?.sheet??aiSheet],[true,room.mode!=='solo'],randomInt(1,0x7fffffff));
     lobby(room);io.to(room.code).emit('state',packState(room.game.snapshot()));
   }
@@ -78,7 +80,8 @@ export function installOnline(io:Server,store:Store|undefined,resolve:(cookie:st
     if(!m)return;
     membership.delete(socket.id);void socket.leave(m.room.code);m.room.watchers.delete(socket.id);
     if(!m.seat)return;
-    m.seat.socket=undefined;m.seat.input={...emptyInput};m.seat.last=Date.now();m.seat.ready=false;
+    m.seat.socket=undefined;m.seat.input={...emptyInput,cancel:true};m.seat.edges=[];m.seat.last=Date.now();m.seat.ready=false;
+    if(m.side!==undefined)m.room.game?.cancelInput(m.side);
     if(explicit && m.side===1 && m.room.mode==='private' && !m.room.game){m.room.seats[1]=undefined;lobby(m.room);}
     else if(explicit)erase(m.room,'A player left the match.');
     else lobby(m.room);
@@ -98,7 +101,7 @@ export function installOnline(io:Server,store:Store|undefined,resolve:(cookie:st
   }
   function newSeat(socket:Socket,actor?:Actor,sheet=defaultSheet):Seat{
     const now=Date.now();
-    return {name:actor?.username??'Guest',actor,token:randomBytes(24).toString('hex'),socket,last:now,input:{...emptyInput},ready:false,
+    return {name:actor?.username??'Guest',actor,token:randomBytes(24).toString('hex'),socket,last:now,input:{...emptyInput},edges:[],ready:false,
       sheet,limited:{start:now,count:0},joined:now,queueAt:now};
   }
   function actorIsPlaying(actor?:Actor){
@@ -159,11 +162,20 @@ export function installOnline(io:Server,store:Store|undefined,resolve:(cookie:st
       const seat=m.seat,now=Date.now();
       if(now-seat.limited.start>1000){seat.limited.start=now;seat.limited.count=0;}
       if(++seat.limited.count>100)return;
-      const {x,y,bits,seq}=p;
+      const {x,y,bits,seq,cancel,modern,skill,shotMode,touchKick}=p;
       if(typeof x!=='number'||typeof y!=='number'||!Number.isFinite(x)||!Number.isFinite(y)||Math.abs(x)>1||Math.abs(y)>1||
-        typeof bits!=='number'||!Number.isInteger(bits)||bits<0||bits>2047||
+        typeof bits!=='number'||!Number.isInteger(bits)||bits<0||bits>inputMask||
         typeof seq!=='number'||!Number.isSafeInteger(seq)||seq<=seat.input.seq||seq>seat.input.seq+100000)return;
-      seat.input={x,y,bits,seq};seat.last=now;
+      const next:Input=cancel===true?{...emptyInput,seq,cancel:true}:{x,y,bits,seq,modern:modern===true};
+      if(skills.includes(skill as Skill))next.skill=skill as Skill;
+      if(shotModes.includes(shotMode as ShotMode))next.shotMode=shotMode as ShotMode;
+      if(touchKicks.includes(touchKick as TouchKick))next.touchKick=touchKick as TouchKick;
+      if(next.cancel)seat.edges.length=0;
+      else if(next.bits!==seat.input.bits||next.skill!==seat.input.skill||seat.input.cancel){
+        seat.edges.push(next);
+        if(seat.edges.length>4)seat.edges.shift();
+      }
+      seat.input=next;seat.last=now;
     });
     socket.on('disconnect',()=>detach(socket,false));
   });
@@ -208,7 +220,12 @@ export function installOnline(io:Server,store:Store|undefined,resolve:(cookie:st
         if((!a.socket&&now-a.last>45000)||(b&&!b.socket&&now-b.last>45000))erase(room,'Connection lost. The match expired without a result.');
         continue;
       }
-      const input=(seat?:Seat)=>seat && now-seat.last<650 ? seat.input:emptyInput;
+      const input=(seat?:Seat)=>{
+        if(!seat)return emptyInput;
+        if(now-seat.last<650)return seat.edges.shift()??seat.input;
+        seat.edges.length=0;
+        return {...emptyInput,seq:seat.input.seq,cancel:true};
+      };
       const oldTick=game.tick;
       for(let i=0;i<steps;i++)game.step([input(a),input(b)]);
       if(game.phase==='Full-time'){

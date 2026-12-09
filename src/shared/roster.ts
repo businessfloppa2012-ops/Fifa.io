@@ -54,7 +54,12 @@ export const formations = {
   '4-4-2':['GK','FB','CB','CB','FB','WG','CM','CM','WG','ST','ST'],
   '3-5-2':['GK','CB','CB','CB','FB','CM','CM','CM','FB','ST','ST'],
   '4-2-3-1':['GK','FB','CB','CB','FB','CM','CM','WG','CM','WG','ST'],
+  '4-1-2-1-2':['GK','FB','CB','CB','FB','CM','CM','CM','CM','ST','ST'],
+  '4-5-1':['GK','FB','CB','CB','FB','WG','CM','CM','CM','WG','ST'],
+  '4-2-4':['GK','FB','CB','CB','FB','CM','CM','WG','ST','ST','WG'],
+  '3-4-3':['GK','CB','CB','CB','FB','CM','CM','FB','WG','ST','WG'],
   '5-3-2':['GK','FB','CB','CB','CB','FB','CM','CM','CM','ST','ST'],
+  '5-4-1':['GK','FB','CB','CB','CB','FB','WG','CM','CM','WG','ST'],
 } satisfies Record<string,Position[]>;
 export type Formation = keyof typeof formations;
 export const tactics = ['Balanced','High Press','Low Block','Wing Play','Counterattack'] as const;

@@ -3,7 +3,7 @@ import {chargeKinds} from './tempo.ts';
 
 const phases=['Kickoff','In play','Goal','Throw-in','Corner','Goal kick','Offside','Free kick','Penalty','Half-time','Full-time'] as const;
 const poses=['run','kick','slide','dive','skill','celebrate','balanceLeft','balanceRight','jockey',
-  'roll','rainbow','heel','volley','header','bicycle','catch','parry','shot','tackle'] as const;
+  'roll','rainbow','heel','volley','header','bicycle','catch','parry','shot','tackle','roulette','elastico','dragBack','fakeShot','croqueta','sombrero'] as const;
 const roles=['GK','CB','FB','CM','WG','ST'] as const;
 const statKeys=['poss','shots','target','passes','complete','tackles','saves','fouls','xg'] as const;
 type WirePlayer=[number,number,number,number,number,number,number,number,number,number,number];

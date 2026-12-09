@@ -57,9 +57,20 @@ test('concurrent requests debit once, invalid purchases roll back, account survi
     await Promise.all([store.claim(id,'first'),store.claim(id,'first')]);
     const before=await store.profile(id);
     assert.equal(before.played,1);assert.equal(before.wins,1);assert.equal(before.coins,4250-price(candidate.rarity)+430+500);
+    const keeper=initial.squad.ids[0];
+    assert.equal(before.development[keeper].xp,120);
+    const other=await store.guest();
+    await assert.rejects(store.upgrade(other.id,keeper,'DEF',0),/unavailable/);
+    await store.upgrade(id,keeper,'DEF',0);
+    await assert.rejects(store.upgrade(id,keeper,'DEF',0),/has changed/);
+    const trained=await store.profile(id);
+    assert.equal(trained.development[keeper].boosts.DEF,1);
+    const upgraded=new Match({practice:true},[await store.sheet(id),await store.sheet(other.id)]);
+    assert.equal(upgraded.players[0].card.attributes.DEF,byId.get(keeper)!.attributes.DEF+1);
+    assert.equal(upgraded.players[11].card.attributes.DEF,byId.get(keeper)!.attributes.DEF);
     store.close();store=await Store.open(url);
     const login=await store.login('fixtureclub',password);
-    assert.equal(login.id,id);assert.deepEqual(await store.profile(id),before);
+    assert.equal(login.id,id);assert.deepEqual(await store.profile(id),trained);
   }finally{store.close();await rm(dir,{recursive:true,force:true,maxRetries:4}).catch(error=>{
     if(error.code!=='EBUSY' || process.platform!=='win32')throw error;
   });}

@@ -4,6 +4,7 @@ import {Match,FIELD,emptyInput,buttons,defaultSheet} from '../src/shared/match.t
 import {roster,starter,byId} from '../src/shared/roster.ts';
 import {featuredCardId,featuredPlayers} from '../src/shared/featured.ts';
 import {packState,unpackState} from '../src/shared/wire.ts';
+import {skills,skillNames} from '../src/shared/actions.ts';
 const blank = () => ({...emptyInput});
 test('fictional club pool has 260 distinct and valid cards with a usable XI', () => {
   assert.equal(roster.length,260);
@@ -19,6 +20,55 @@ test('kickoff controls a dribbler and sprint consumes stamina', () => {
   assert.ok(p.x-start>20&&p.x-start<35);
   assert.ok(p.stamina<100);
   assert.equal(game.ball.owner,p.id);
+});
+test('manual selection persists while a teammate has possession and movement stops after release', () => {
+  const game=new Match({practice:true});
+  const owner=game.ball.owner;
+  game.step([{...blank(),bits:buttons.switch},blank()]);
+  const selected=game.selected[0],p=game.players[selected],start={x:p.x,y:p.y};
+  assert.notEqual(selected,owner);
+  for(let i=0;i<40;i++)game.step([{...blank(),x:1,y:-1},blank()]);
+  assert.equal(game.selected[0],selected);
+  assert.equal(game.ball.owner,owner);
+  assert.ok(p.x>start.x+13&&p.y<start.y-13);
+  for(let i=0;i<35;i++)game.step([blank(),blank()]);
+  assert.equal(Math.hypot(p.vx,p.vy),0);
+});
+test('input cancellation discards an unfinished charge',()=>{
+  const game=new Match({practice:true});
+  const owner=game.ball.owner;
+  for(let i=0;i<18;i++)game.step([{...blank(),bits:buttons.shot},blank()]);
+  assert.ok(game.power[0]>.5);
+  game.step([{...blank(),cancel:true},blank()]);
+  assert.equal(game.ball.owner,owner);
+  assert.equal(game.power[0],0);
+  assert.equal(game.stats[0].shots,0);
+});
+test('modern skills have individual contact outcomes and are limited by skill stars',()=>{
+  for(const skill of skills){
+    const game=new Match({practice:true});
+    game.preparePractice('rainbow');
+    const player=game.players[game.selected[0]];
+    player.card={...player.card,stars:5};
+    game.step([{...blank(),modern:true,bits:buttons.skill,skill},blank()]);
+    for(let i=0;i<16;i++)game.step([blank(),blank()]);
+    assert.ok(game.events.some(event=>event.type===skillNames[skill]),skill);
+    assert.ok(player.stamina<100,skill);
+  }
+  const game=new Match({practice:true});
+  const player=game.players[game.selected[0]];
+  player.card={...player.card,stars:2};
+  game.step([{...blank(),modern:true,bits:buttons.skill,skill:'rainbow'},blank()]);
+  assert.ok(game.events.some(event=>event.type==='Needs 4 skill stars'));
+});
+test('modern M1 does not lunge at a carrier, while slide produces its own action',()=>{
+  const game=new Match({practice:true,classic:false});
+  game.preparePractice('defending');
+  const player=game.players[game.selected[0]];
+  game.step([{...blank(),modern:true,bits:buttons.shot},blank()]);
+  assert.notEqual(player.action,'slide');
+  game.step([{...blank(),modern:true,bits:buttons.slide},blank()]);
+  assert.equal(player.action,'slide');
 });
 test('shot charges, leaves the foot and scores by crossing the goal line', () => {
   const game=new Match({practice:true});

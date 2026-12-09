@@ -1,5 +1,6 @@
 import type {Side,Snapshot} from '../shared/match.ts';
 import {chargeNames} from '../shared/tempo.ts';
+import {bindingLabel} from './input.ts';
 import type {Bindings} from './input.ts';
 
 export const trainerModes=['Beginner','Controls','Advanced','Shooting','Passing','Defending','Skills','Keeper','Off'] as const;
@@ -8,24 +9,23 @@ export const meterPositions=['HUD','Above player','Below player','Both','Off'] a
 export type MeterPosition=typeof meterPositions[number];
 
 type Anchor={x:number;y:number;head:number};
-function keyLabel(code:string){return code.replace(/^Key/,'').replace(/^Digit/,'').replace('ShiftLeft','Shift');}
 function trainerMessage(s:Snapshot,side:Side,mode:TrainerMode,keys:Bindings,touch:boolean){
   const p=s.players[s.selected[side]],hasBall=s.ball.owner===p?.id,other=s.players[s.ball.owner];
-  const key=(action:keyof Bindings,text:string)=>touch?text:keyLabel(keys[action])+' '+text;
+  const key=(action:keyof Bindings,text:string)=>touch?text:bindingLabel(keys[action])+' '+text;
   if(!p||s.phase!=='In play')return '';
   if(s.ball.owner<0&&s.ball.z>6&&Math.hypot(p.x-s.ball.x,p.y-s.ball.y)<45){
     if(mode==='Shooting'||mode==='Beginner'||mode==='Advanced')return key('shot',s.ball.z>=20?'Header':'Volley')+' as the ball arrives';
   }
-  if(mode==='Keeper')return p.role==='GK'?key('press','Rush')+' when the striker takes a heavy touch':key('switch','Switch')+' to take manual control';
+  if(mode==='Keeper')return p.role==='GK'?key('rush','Rush')+' when the striker takes a heavy touch':key('switch','Switch')+' to take manual control';
   if(mode==='Defending'||!hasBall){
     if(mode==='Shooting'||mode==='Passing'||mode==='Skills')return '';
     if(other?.team===side)return key('switch','Switch')+' toward the teammate receiving the ball';
-    return (touch?key('pass','Tap Pass to tackle'):key('close','Jockey')+'  ·  '+key('pass','Tackle'))+' when within reach';
+    return (touch?'Tap Sprint & Tackle':key('shield','Jockey')+'  ·  '+key('pass','Tackle'))+' when within reach';
   }
   if(mode==='Shooting')return key('shot','Hold Shoot')+' to charge. Release to strike.';
   if(mode==='Passing')return key('pass','Hold Pass')+' and aim toward a teammate';
-  if(mode==='Skills')return key('sprint','Sprint')+' + '+key('skill','Skill')+' for a rainbow with 4★';
-  return (touch?'Hold Pass or Shoot, then release':key('pass','Pass')+'  ·  '+key('shot','Shoot'))+(mode==='Advanced'?'  ·  '+key('press','Send a runner'):'');
+  if(mode==='Skills')return (touch?'Swipe up on Sprint & Skill':key('rainbow','Rainbow flick'))+' with 4★';
+  return (touch?'Hold Pass or Shoot, then release':key('pass','Pass')+'  ·  '+key('shot','Shoot'))+(mode==='Advanced'?'  ·  '+key('run','Send a runner'):'');
 }
 
 export const trainerMarkup='<div class="pitch-training" data-training hidden><strong></strong><span></span></div>'+

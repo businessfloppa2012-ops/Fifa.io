@@ -1,8 +1,16 @@
 import {test,expect} from '@playwright/test';
+import type {Page} from '@playwright/test';
+import type {Input} from '../src/shared/match.ts';
+
+type Diagnostics={phase:string;selected:number;x:number;y:number;vx:number;vy:number;owner:number;input:Input;charge:string|null;
+  power:number;shots:number;passes:number;action:string;ack:number;paused:boolean};
+async function state(page:Page):Promise<Diagnostics>{
+  return JSON.parse((await page.locator('[data-controls]').textContent())||'{}');
+}
 
 test('clubhouse starts a live practice pitch, charges a shot, pauses and exits',async({page})=>{
   const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
-  await page.goto('/');
+  await page.goto('/?controls=1');
   await expect(page.getByRole('heading',{name:'RETRO LEAGUE',exact:true})).toBeVisible();
   await page.getByRole('button',{name:/Practice Arena/}).click();
   await expect(page.locator('.field-canvas')).toBeVisible();
@@ -13,12 +21,39 @@ test('clubhouse starts a live practice pitch, charges a shot, pauses and exits',
     return image.toDataURL();
   });
   await expect.poll(async()=>(await thumbnail()).length,{timeout:12000}).toBeGreaterThan(700);
-  const before=await thumbnail();
-  await page.keyboard.down('KeyD');await page.waitForTimeout(480);await page.keyboard.up('KeyD');
-  expect(await thumbnail()).not.toBe(before);
-  await page.keyboard.down('KeyK');
+  await expect.poll(async()=>(await state(page)).phase).toBe('In play');
+  for(const [key,axis,direction] of [['KeyD','x',1],['KeyA','x',-1],['KeyW','y',-1],['KeyS','y',1]] as const){
+    const start=(await state(page))[axis];
+    await page.keyboard.down(key);
+    await expect.poll(async()=>((await state(page))[axis]-start)*direction).toBeGreaterThan(6);
+    await page.keyboard.up(key);
+    await expect.poll(async()=>Math.hypot((await state(page)).vx,(await state(page)).vy)).toBe(0);
+  }
+  const before=await state(page);
+  await page.keyboard.press('Tab');
+  await expect.poll(async()=>(await state(page)).selected).not.toBe(before.selected);
+  const switched=await state(page);
+  await page.keyboard.down('KeyD');await page.keyboard.down('KeyW');
+  await expect.poll(async()=>{const next=await state(page);return Math.min(next.x-switched.x,switched.y-next.y);}).toBeGreaterThan(6);
+  await page.keyboard.up('KeyD');await page.keyboard.up('KeyW');
+  expect((await state(page)).selected).toBe(switched.selected);
+  await page.keyboard.press('Tab');
+  await expect.poll(async()=>(await state(page)).selected).toBe(before.owner);
+  const bounds=(await pitch.boundingBox())!;
+  await page.mouse.move(bounds.x+bounds.width*.5,bounds.y+bounds.height*.5);
+  await page.keyboard.down('KeyQ');await page.keyboard.down('ShiftLeft');await page.mouse.down();
+  await expect.poll(async()=>(await state(page)).charge).toBe('power');
+  await page.keyboard.up('KeyQ');await page.keyboard.up('ShiftLeft');
   await expect.poll(async()=>parseFloat((await page.locator('.meter.power span').getAttribute('style'))?.split(':')[1]??'0')).toBeGreaterThan(20);
-  await page.keyboard.up('KeyK');
+  await page.keyboard.press('KeyP');await expect(page.getByRole('heading',{name:'Match paused'})).toBeVisible();
+  await page.mouse.up();
+  await page.getByRole('button',{name:'Resume',exact:true}).click();
+  await expect.poll(async()=>(await state(page)).power).toBe(0);
+  expect((await state(page)).shots).toBe(0);
+  await page.mouse.down({button:'right'});
+  await expect.poll(async()=>(await state(page)).charge).toBe('pass');
+  await page.mouse.move(0,0);await page.mouse.up({button:'right'});
+  await expect.poll(async()=>(await state(page)).passes).toBe(1);
   await page.keyboard.press('Escape');await expect(page.getByRole('heading',{name:'Match paused'})).toBeVisible();
   await page.locator('.match-dialog').getByRole('button',{name:'Leave match'}).click();
   await expect(page.getByRole('heading',{name:'RETRO LEAGUE',exact:true})).toBeVisible();
@@ -38,7 +73,7 @@ test('landscape touch uses the joystick and holds a shot simultaneously',async({
   test.skip(browserName==='firefox','Playwright Firefox mobile touch emulation is unavailable');
   const context=await browser.newContext({viewport:{width:844,height:390},hasTouch:true,isMobile:true});
   const page=await context.newPage();
-  await page.goto('/');await page.getByRole('button',{name:/Practice Arena/}).click();
+  await page.goto('/?controls=1');await page.getByRole('button',{name:/Practice Arena/}).click();
   const joystick=page.locator('.joystick'),shoot=page.getByRole('button',{name:'SHOOT',exact:true});
   await expect(joystick).toBeVisible();await expect(shoot).toBeVisible();
   await expect(page.locator('.match-screen')).toHaveAttribute('data-quality','Low');
@@ -50,15 +85,22 @@ test('landscape touch uses the joystick and holds a shot simultaneously',async({
       el.dispatchEvent(new PointerEvent('pointerdown',{pointerId:id,pointerType:'touch',clientX:r.x+r.width*.79,clientY:r.y+r.height*.62,bubbles:true}));
     },id);
   };
+  const initial=await state(page);
   await fire('.joystick',31);await fire('[data-control=shot]',32);
   await expect.poll(async()=>parseFloat((await page.locator('.meter.power span').getAttribute('style'))?.split(':')[1]??'0')).toBeGreaterThan(18);
   await expect(shoot).toHaveClass(/held/);
+  await expect.poll(async()=>(await state(page)).x-initial.x).toBeGreaterThan(8);
   await page.screenshot({path:test.info().outputPath('landscape-match.png')});
-  await page.locator('[data-control=shot]').evaluate(el=>el.dispatchEvent(new PointerEvent('pointerup',{pointerId:32,pointerType:'touch',bubbles:true})));
+  await page.locator('[data-control=shot]').evaluate(el=>{
+    const r=el.getBoundingClientRect();
+    el.dispatchEvent(new PointerEvent('pointerup',{pointerId:32,pointerType:'touch',bubbles:true,clientX:r.x+r.width*.79,clientY:r.y+r.height*.62}));
+  });
+  await expect.poll(async()=>(await state(page)).shots).toBe(1);
   await expect(shoot).not.toHaveClass(/held/);
   await page.setViewportSize({width:390,height:844});
-  await expect(joystick).toBeVisible();await expect(shoot).toBeVisible();
-  const bounds=(await shoot.boundingBox())!;
+  const primary=page.locator('[data-slot-control="topRight"]');
+  await expect(joystick).toBeVisible();await expect(primary).toBeVisible();
+  const bounds=(await primary.boundingBox())!;
   expect(bounds.x+bounds.width).toBeLessThanOrEqual(390);
   expect(bounds.y+bounds.height).toBeLessThanOrEqual(844);
   await context.close();
@@ -97,9 +139,52 @@ test('featured practice selects the real athlete and the drills remain available
   await page.getByRole('button',{name:'Drills',exact:true}).click();
   await page.getByRole('button',{name:/Rainbow flick/}).click();
   await expect(page.getByRole('button',{name:'Reset drill'})).toBeVisible();
-  await page.keyboard.down('Space');await page.keyboard.down('KeyE');
-  try{await expect(page.locator('[data-training]')).toContainText('Completed');}
-  finally{await page.keyboard.up('KeyE');await page.keyboard.up('Space');}
+  await page.keyboard.press('Digit3');
+  await expect(page.locator('[data-training]')).toContainText('Completed');
+});
+test('a standard gamepad controls movement, charges a finesse shot and pauses',async({page,browserName})=>{
+  test.skip(browserName!=='chromium','Standard Gamepad API simulation');
+  await page.addInitScript(()=>{
+    const pad={mapping:'standard',connected:true,axes:[0,0,0,0],buttons:Array.from({length:17},()=>({pressed:false,value:0}))};
+    Object.defineProperty(window,'retroTestPad',{value:pad});
+    Object.defineProperty(navigator,'getGamepads',{value:()=>[pad]});
+  });
+  const pad=async(axes:number[],buttons:number[])=>page.evaluate(({axes,buttons})=>{
+    const input=(window as unknown as {retroTestPad:{axes:number[];buttons:{pressed:boolean;value:number}[]}}).retroTestPad;
+    input.axes=axes;
+    input.buttons.forEach((button,i)=>{button.pressed=buttons.includes(i);button.value=Number(button.pressed);});
+  },{axes,buttons});
+  await page.goto('/?controls=1');
+  await page.getByRole('button',{name:/Practice Arena/}).click();
+  await expect.poll(async()=>(await state(page)).phase).toBe('In play');
+  const before=await state(page);
+  await pad([.8,-.55,0,0],[]);
+  await expect.poll(async()=>Math.min((await state(page)).x-before.x,before.y-(await state(page)).y)).toBeGreaterThan(5);
+  await pad([0,0,0,0],[5,1]);
+  await expect.poll(async()=>(await state(page)).charge).toBe('finesse');
+  expect((await state(page)).selected).toBe(before.selected);
+  await pad([0,0,0,0],[9]);
+  await expect(page.getByRole('heading',{name:'Match paused'})).toBeVisible();
+});
+test('browser club keeps earned cards and the selected formation when the server has no account database',async({page,browserName})=>{
+  test.skip(browserName!=='chromium','Browser store persistence is covered once');
+  await page.route('**/api/capabilities',route=>route.fulfill({json:{online:true,progression:false,ranked:false,version:'test'}}));
+  await page.goto('/');
+  await page.getByRole('button',{name:'Guest Club profile'}).click();
+  await page.getByRole('button',{name:'Create local club'}).click();
+  await page.getByRole('button',{name:'Packs',exact:true}).click();
+  await page.getByRole('button',{name:'750',exact:true}).click();
+  await page.getByRole('button',{name:'Open pack'}).click();
+  await expect(page.locator('.reveal-grid .player-card')).toHaveCount(3);
+  await page.getByRole('button',{name:'Done'}).click();
+  await page.getByRole('button',{name:'My Squad',exact:true}).click();
+  await page.getByLabel('Formation',{exact:true}).selectOption('4-2-4');
+  await page.getByRole('button',{name:'Save squad'}).click();
+  await page.reload();
+  await expect(page.getByRole('button',{name:'Club coins'})).toHaveText('4,250');
+  await page.getByRole('button',{name:'My Squad',exact:true}).click();
+  await expect(page.getByLabel('Formation',{exact:true})).toHaveValue('4-2-4');
+  await expect(page.locator('.squad-slot')).toHaveCount(11);
 });
 test('a guest can open a pack, see cards and restore the collection after reload',async({page})=>{
   await page.goto('/');
@@ -120,13 +205,13 @@ test('a guest can open a pack, see cards and restore the collection after reload
 test('two isolated browsers join a private room, synchronize, spectate, and resume a seat',async({browser})=>{
   const [a,b,c]=await Promise.all([browser.newContext(),browser.newContext(),browser.newContext()]);
   const [host,away,watch]=await Promise.all([a.newPage(),b.newPage(),c.newPage()]);
-  await Promise.all([host.goto('/'),away.goto('/')]);
+  await Promise.all([host.goto('/?controls=1'),away.goto('/?controls=1')]);
   await host.getByRole('button',{name:'Online Play',exact:true}).click();
   await host.getByRole('button',{name:/Private Match Create/}).click();
   await host.getByRole('button',{name:'Create room',exact:true}).click();
   const room=await host.getByRole('heading',{name:/^Room [A-F0-9]{6}$/}).textContent();
   const code=room!.slice(-6);
-  await away.goto('/?room='+code);
+  await away.goto('/?controls=1&room='+code);
   await away.getByRole('button',{name:'Join room'}).click();
   await expect(away.getByRole('heading',{name:'Room '+code})).toBeVisible();
   await host.getByRole('button',{name:'Ready up'}).click();await away.getByRole('button',{name:'Ready up'}).click();
@@ -136,6 +221,14 @@ test('two isolated browsers join a private room, synchronize, spectate, and resu
   await watch.getByRole('button',{name:'Spectate',exact:true}).click();
   await expect(watch.getByText('Spectating',{exact:true})).toBeVisible();
   await expect.poll(async()=>host.locator('.match-score strong').textContent()).not.toEqual('00:00');
+  const initial=await state(host);
+  await host.keyboard.press('Tab');
+  await expect.poll(async()=>(await state(host)).selected).not.toBe(initial.selected);
+  const moved=await state(host);
+  await host.keyboard.down('KeyW');
+  await expect.poll(async()=>moved.y-(await state(host)).y).toBeGreaterThan(7);
+  await host.keyboard.up('KeyW');
+  await expect.poll(async()=>(await state(host)).vy).toBe(0);
   await away.reload();
   await expect(away.locator('.field-canvas')).toBeVisible();
   await expect(away.locator('.athlete-hud strong')).not.toBeEmpty();

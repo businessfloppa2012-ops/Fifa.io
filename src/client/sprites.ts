@@ -6,7 +6,7 @@ type Point=readonly [number,number];
 type Ctx=CanvasRenderingContext2D;
 export type Kit={main:string;shade:string;shorts:string};
 export type Facing='left'|'right'|'up'|'down';
-export type Pose='idle'|'run'|'sprint'|'jockey'|'pass'|'shot'|'roll'|'rainbow'|'heel'|'header'|'volley'|'bicycle'|'tackle'|'slide'|'ready'|'catch'|'dive'|'balance'|'celebrate';
+export type Pose='idle'|'run'|'sprint'|'jockey'|'pass'|'shot'|'roll'|'rainbow'|'heel'|'header'|'volley'|'bicycle'|'tackle'|'slide'|'ready'|'catch'|'dive'|'balance'|'celebrate'|'stepover'|'roulette'|'elastico'|'dragBack'|'fakeShot'|'croqueta'|'sombrero';
 type Frame=readonly [Point,Point,Point,Point,number,number];
 export const SPRITE={width:32,height:32,footX:16,footY:26} as const;
 const ink='#182239', white='#fff2d1';
@@ -24,6 +24,13 @@ export const clips:Record<Pose,{fps:number;loop:boolean;contact?:number;frames:r
   roll:{fps:11,loop:false,contact:1,frames:[idle,[[-5,0],[6,-2],[-8,-9],[8,-9],-1,0],[[0,0],[6,0],[-6,-9],[9,-8],2,0]]},
   rainbow:{fps:15,loop:false,contact:3,frames:[idle,[[1,0],[-5,-2],[-8,-12],[7,-13],-1,0],[[-1,-4],[4,-6],[-8,-13],[8,-13],1,2],[[-4,-3],[6,-8],[-8,-13],[8,-11],1,3],idle]},
   heel:{fps:15,loop:false,contact:2,frames:[idle,[[-5,-2],[1,0],[-8,-11],[6,-9],2,0],[[-9,-5],[3,0],[-6,-11],[7,-9],2,1],idle]},
+  stepover:{fps:13,loop:false,contact:1,frames:[idle,[[-6,0],[5,-5],[-7,-11],[8,-9],-1,0],[[-5,0],[8,-2],[-6,-9],[8,-11],2,0],idle]},
+  roulette:{fps:14,loop:false,contact:1,frames:[idle,[[3,0],[-5,-3],[-9,-11],[8,-13],-2,0],[[-6,-2],[3,0],[2,-10],[-7,-12],-2,1],[[4,0],[7,-2],[-8,-12],[6,-10],2,0],idle]},
+  elastico:{fps:16,loop:false,contact:1,frames:[idle,[[-4,0],[8,-2],[-8,-12],[7,-7],-2,0],[[-4,0],[-1,-3],[-8,-9],[8,-12],3,0],idle]},
+  dragBack:{fps:12,loop:false,contact:1,frames:[idle,[[-5,0],[6,-1],[-8,-10],[8,-11],-2,0],[[-8,0],[0,-4],[-8,-9],[5,-13],-3,0],idle]},
+  fakeShot:{fps:13,loop:false,contact:1,frames:[idle,[[-4,0],[-4,-5],[-9,-12],[7,-9],-2,0],[[-2,0],[4,-2],[-6,-10],[7,-9],0,0],idle]},
+  croqueta:{fps:15,loop:false,contact:1,frames:[idle,[[-2,-4],[5,0],[-8,-8],[7,-12],-2,0],[[4,0],[8,-2],[-8,-11],[7,-9],2,1],idle]},
+  sombrero:{fps:15,loop:false,contact:2,frames:[idle,[[-4,0],[3,-4],[-7,-11],[8,-12],-2,0],[[-5,0],[8,-7],[-9,-13],[6,-13],-1,1],[[0,-2],[5,0],[-6,-12],[7,-13],2,1],idle]},
   header:{fps:13,loop:false,contact:2,frames:[idle,[[-3,-2],[3,-2],[-6,-11],[7,-13],-1,2],[[-3,-3],[3,-3],[-7,-12],[6,-11],4,4],idle]},
   volley:{fps:12,loop:false,contact:1,frames:[idle,[[-3,-1],[11,-10],[-7,-13],[7,-9],2,3],[[0,0],[7,-4],[-7,-12],[6,-8],2,1],idle]},
   bicycle:{fps:10,loop:false,contact:2,frames:[idle,[[3,-4],[8,-8],[-8,-3],[0,-5],-4,3],[[3,-9],[9,-16],[-9,-2],[-2,-3],-7,6],[[5,-2],[8,-1],[-8,0],[-1,-2],-7,0],idle]},
@@ -35,7 +42,9 @@ export const clips:Record<Pose,{fps:number;loop:boolean;contact?:number;frames:r
   balance:{fps:12,loop:false,frames:[[[-6,0],[2,0],[-8,-14],[8,-9],-3,0],[[-2,0],[5,-2],[-7,-10],[8,-13],3,0],idle]},
   celebrate:{fps:9,loop:true,frames:[[[-4,0],[4,0],[-8,-17],[8,-17],0,0],[[-3,-1],[3,-1],[-7,-21],[7,-21],0,4],[[-4,0],[4,0],[-8,-18],[8,-18],0,1]]},
 };
-const actions:Partial<Record<Snapshot['players'][number]['action'],Pose>>={kick:'pass',shot:'shot',roll:'roll',skill:'roll',rainbow:'rainbow',heel:'heel',header:'header',volley:'volley',bicycle:'bicycle',tackle:'tackle',slide:'slide',catch:'catch',dive:'dive',parry:'dive',balanceLeft:'balance',balanceRight:'balance',jockey:'jockey',celebrate:'celebrate'};
+const actions:Partial<Record<Snapshot['players'][number]['action'],Pose>>={kick:'pass',shot:'shot',roll:'roll',skill:'stepover',rainbow:'rainbow',heel:'heel',
+  roulette:'roulette',elastico:'elastico',dragBack:'dragBack',fakeShot:'fakeShot',croqueta:'croqueta',sombrero:'sombrero',
+  header:'header',volley:'volley',bicycle:'bicycle',tackle:'tackle',slide:'slide',catch:'catch',dive:'dive',parry:'dive',balanceLeft:'balance',balanceRight:'balance',jockey:'jockey',celebrate:'celebrate'};
 export function poseFor(p:Snapshot['players'][number]):Pose{
   if(actions[p.action])return actions[p.action]!;
   const speed=p.vx*p.vx+p.vy*p.vy;
@@ -52,14 +61,16 @@ function line(c:Ctx,col:string,x:number,y:number,endX:number,endY:number,size:nu
 function face(c:Ctx,x:number,y:number,look:number,back:boolean,side:boolean,featured?:FeaturedPlayer){
   const identity=featured??showcaseByLook.get(look);
   const flesh=identity?.skin??skin[look%skin.length],tone=identity?.hair??hair[Math.floor(look/3)%hair.length];
-  block(c,ink,x-3,y-1,7,8);block(c,flesh,x-2,y,5,7);
+  block(c,ink,x-3,y-1,7,7);block(c,ink,x-2,y+6,5,2);block(c,flesh,x-2,y,5,7);
   block(c,tone,x-2,y-1,5,back?6:3);
   block(c,tone,x-1,y-(look%3===1?2:1),4,2);
+  block(c,'#ffffff38',x-1,y-1,2,1);
   if(identity?.pony||!identity&&look%7===5)block(c,tone,x-4,y+1,2,7);
   if(!back){
-    block(c,ink,x+(side?1:-1),y+3,1,1);
+    block(c,'#ffffffa0',x+(side?0:-2),y+3,1,1);block(c,ink,x+(side?1:-1),y+3,1,1);
     if(side)block(c,flesh,x+3,y+4,1,1);else block(c,ink,x+1,y+3,1,1);
-    if(featured?.id==='isak'||!featured&&look%6===4)block(c,tone,x-1,y+6,3,1);
+    if(featured?.id==='isak'||look===74||!featured&&look%6===4)block(c,tone,x-1,y+6,3,1);
+    block(c,'#3d1f294a',x-2,y+5,1,2);
   }
 }
 const numberPixels=['111101101101111','010110010010111','111001111100111','111001011001111','101101111001001','111100111001111','111100111101111','111001010010010','111101111101111','111101111001111'];
@@ -71,12 +82,18 @@ function drawFrame(c:Ctx,look:number,kit:Kit,dir:Facing,frame:Frame,featured?:Fe
   const footOrder=foot==='L'?[right,left]:[left,right];
   footOrder.forEach(([fx,fy],i)=>{
     const x=side?fx:Math.round(fx*.75)+(i===0?-1:1),ankle=fy+y;
-    line(c,kit.shorts,body+(i===0?-3:1),hip,x,ankle-4,3);
-    block(c,kit.main,x,ankle-3,3,3);block(c,ink,x-1,ankle,5,2);block(c,white,x,ankle,2,1);
+    const start=body+(i===0?-3:1);
+    const kneeX=Math.round((start+x)*.5),kneeY=Math.round((hip+ankle)*.5);
+    line(c,kit.shorts,start,hip,kneeX,kneeY-1,3);
+    line(c,flesh,kneeX,kneeY,x,ankle-3,2);
+    block(c,kit.main,x,ankle-3,3,3);block(c,kit.shade,x,ankle-2,3,1);
+    block(c,ink,x-1,ankle,5,2);block(c,white,x,ankle,2,1);
   });
   line(c,kit.shade,body-4,hip-6,farHand[0],farHand[1]+y,2);
   block(c,ink,body-4,hip-8,9,8);block(c,kit.main,body-3,hip-8,7,7);
   block(c,kit.shade,body+(back?-3:2),hip-7,2,6);block(c,white,body-1,hip-8,back?1:3,1);
+  block(c,'#ffffff40',body-3,hip-7,2,2);
+  if(!back)block(c,'#f9ecb0',body+1,hip-6,1,1);
   if(back&&number!==undefined){
     const string=String(number).slice(-2);
     for(let n=0;n<string.length;n++)for(let i=0;i<15;i++)if(numberPixels[Number(string[n])][i]==='1'){
@@ -84,7 +101,10 @@ function drawFrame(c:Ctx,look:number,kit:Kit,dir:Facing,frame:Frame,featured?:Fe
     }
   }
   line(c,kit.main,body+3,hip-7,nearHand[0],nearHand[1]+y,2);
-  block(c,keeper?white:flesh,farHand[0],farHand[1]+y,2,2);block(c,keeper?white:flesh,nearHand[0],nearHand[1]+y,2,2);
+  for(const [hx,hy] of [farHand,nearHand]){
+    block(c,keeper?'#fff08c':flesh,hx,hy+y,keeper?3:2,2);
+    if(keeper)block(c,white,hx,hy+y,2,1);
+  }
   face(c,body,head,look,back,side,featured);
 }
 export function portrait(canvas:HTMLCanvasElement,look:number,featured?:FeaturedPlayer,kitColor='#4d7cae'){

@@ -17,7 +17,9 @@ import type {Profile} from '../shared/economy.ts';
 import {Sound} from './audio.ts';
 import {MatchScreen} from './game.ts';
 import type {LocalPresentation,Settings} from './game.ts';
-import {bindings} from './input.ts';
+import {bindingLabel,bindingName,bindings,defaultTouchSkills,migrateBindings} from './input.ts';
+import {skillNames,skills} from '../shared/actions.ts';
+import type {Skill} from '../shared/actions.ts';
 import {cameras,portrait} from './render.ts';
 import {meterPositions,trainerModes} from './trainer.ts';
 import {btn,coins,esc,field,icon,matchOptions,mode,modes,nav,option,playerCard,section} from './ui.ts';
@@ -25,6 +27,9 @@ import {advanceCareer,careerForm,initialCareer,matchCredit,nextCampaign,schedule
 import type {Career,Facility} from '../shared/season.ts';
 import {badge,clubView,metrics,nextFixture,seasonView,standings} from './season-view.ts';
 import {localFeatured,showcase} from './appearance.ts';
+import {developed,train,trainingPoints,trainings,untrained} from '../shared/development.ts';
+import type {Training} from '../shared/development.ts';
+import {browserClaim,browserPurchase,browserResult,browserUpgrade,createBrowserClub,readBrowserClub,saveBrowserClub} from './browser-club.ts';
 
 const app=document.querySelector<HTMLElement>('#app')!;
 const modal=document.createElement('dialog');
@@ -33,9 +38,10 @@ const toaster=document.createElement('div');toaster.className='toast-stack';toas
 const stored=<T>(key:string,fallback:T):T=>{try{return JSON.parse(localStorage.getItem(key)??'null')??fallback;}catch{return fallback;}};
 const defaults:Settings={zoom:100,motion:!matchMedia('(prefers-reduced-motion: reduce)').matches,contrast:false,quality:'Auto',playerSize:112,
   volume:45,music:false,aimGuide:true,touch:100,opacity:80,sensitivity:100,fps:60,mobileFps:60,mobileQuality:'Auto',trainer:'Beginner',meter:'HUD',
-  assist:true,keys:{...bindings},camera:'Broadcast'};
+  assist:true,keys:{...bindings},camera:'Broadcast',controlVersion:2,touchSkills:{...defaultTouchSkills},mirrorTouch:false,swapPadKick:false};
 const saved=stored('football-settings',defaults);
-const settings={...defaults,...saved,keys:{...bindings,...saved.keys}};
+const settings={...defaults,...saved,keys:migrateBindings(saved.keys,saved.controlVersion),controlVersion:2,
+  touchSkills:{...defaultTouchSkills,...saved.touchSkills}};
 let passing=stored<PassingAssist>('football-passing',settings.assist?'Assisted':'Manual');
 let shooting=stored<PassingAssist>('football-shooting',settings.assist?'Assisted':'Manual');
 let selectedStadium=stored<Config['stadium']>('football-stadium','Night Park');
@@ -83,7 +89,12 @@ async function fresh(reset=false){
   const r=await api<{profile:Profile|null}>('me');setProfile(r.profile,reset);
   if(!game && !modal.open)render();
 }
-const mayProgress=()=>capabilities.progression && Boolean(profile);
+const browserClub=()=>service==='up'&&!capabilities.progression;
+const mayProgress=()=>Boolean(profile);
+const ownedCard=(id:string)=>{
+  const card=byId.get(id);
+  return card?developed(card,profile?.development[id]):undefined;
+};
 function onlineEvent(event:string,data:Record<string,unknown>={}){
   return new Promise<Record<string,unknown>>(async(resolve,reject)=>{
     if(!socket.connected){
@@ -168,7 +179,7 @@ function render(){
   if(!game)sound.menu(settings.music);
   document.body.classList.toggle('reduced',!settings.motion);
   document.body.classList.toggle('contrast',settings.contrast);
-  const name=profile?.guest?'Guest Club':profile?.username??'Guest';
+  const name=profile&&(browserClub()?'Local Club':profile.guest?'Guest Club':profile.username)||'Guest';
   const current=nav.flatMap(group=>group.items).find(item=>item[0]===screen)?.[1]??'Profile';
   app.innerHTML=`<div class="shell">
     <aside class="sidebar ${drawer?'open':''}">
@@ -196,7 +207,8 @@ function callout(title:string,text:string,action=''){
 }
 function progression(){
   if(mayProgress())return '';
-  if(!capabilities.progression)return callout('Club progression unavailable','Kickoff, Practice Arena and unranked online play are available.');
+  if(browserClub())return callout('Start a local club','Packs, squads and footballer training save in this browser.',btn('Create local club','guest','primary','shirt'));
+  if(!capabilities.progression)return callout('Club service unavailable','Kickoff and Practice Arena are available.');
   return callout('Start your club','Get a starting XI and 5,000 coins with a free guest club.',btn('Create guest club','guest','primary','shirt'));
 }
 function view():string{
@@ -237,15 +249,16 @@ function onlineView(){
   <button class="btn primary" type="submit">Join room</button><button class="btn secondary" type="submit" name="watch" value="yes">Spectate</button></form></section>`);
 }
 function squadView(){
-  const cards=squad.ids.map(id=>byId.get(id)!);
+  const cards=squad.ids.map(id=>ownedCard(id)!);
   const links=chemistry(cards,squad.formation);
   return section('My Squad','Choose your starting XI, formation and tactics.',btn('Save squad','save-squad','primary','check'))+progression()+`<div class="squad-layout">
   <div class="panel squad-field"><div class="pitch-box"><div class="pitch-line"></div><div class="pitch-circle"></div>
-  ${shape(squad.formation).map((pos,i)=>`<button class="squad-slot" draggable="true" style="--sx:${9+pos.y*82}%;--sy:${92-pos.x*95}%" data-slot="${i}" data-act="slot:${i}" aria-label="Change ${esc(cards[i].name)}"><b>${cards[i].overall}</b><small>${formations[squad.formation][i]}</small><span>${esc(cards[i].name.split(' ').slice(-1)[0])}</span></button>`).join('')}
+  ${shape(squad.formation).map((pos,i)=>{const role=formations[squad.formation][i],card=cards[i];
+    return `<button class="squad-slot" draggable="true" style="--sx:${9+pos.y*82}%;--sy:${92-pos.x*95}%" data-slot="${i}" data-act="slot:${i}" aria-label="Change ${esc(card.name)}" title="${role} · ${card.position===role?'Natural position':card.secondary.includes(role)?'Secondary position':'Out of position'}"><b>${card.overall}</b><small>${role}</small><span>${esc(card.name.split(' ').slice(-1)[0])}</span></button>`;}).join('')}
   </div></div>
   <aside class="panel squad-tools"><h2>Squad settings</h2><div class="form-grid">
   ${field('Squad name',`<input id="squad-name" maxlength="24" value="${esc(squad.name)}">`)}
-  ${field('Formation',`<select id="formation">${Object.keys(formations).map(f=>option(f,f,squad.formation)).join('')}</select>`)}
+  ${field('Formation',`<select id="formation" aria-label="Formation">${Object.keys(formations).map(f=>option(f,f,squad.formation)).join('')}</select>`)}
   ${field('Tactic',`<select id="squad-tactic">${tactics.map(t=>option(t,t,squad.tactic)).join('')}</select>`)}
   </div><div class="squad-metrics"><div><span>Rating</span><strong>${Math.round(cards.reduce((sum,c)=>sum+c.overall,0)/11)}</strong></div><div><span>Chemistry</span><strong>${links.reduce((sum,c)=>sum+c,0)}/33</strong></div></div>
   <p>Each player earns up to three chemistry points for their preferred position, a club link and a shared league or country.</p>
@@ -253,7 +266,7 @@ function squadView(){
   ${mayProgress()?btn('Play for Club','setup:solo','primary','play'):''}
   </aside></div>`;
 }
-function owned(){return profile?Object.keys(profile.inventory).map(id=>byId.get(id)).filter((c):c is Card=>!!c):starter.map(id=>byId.get(id)!);}
+function owned(){return profile?Object.keys(profile.inventory).map(ownedCard).filter((c):c is Card=>!!c):starter.map(id=>byId.get(id)!);}
 function collectionView(recruit:boolean){
   return section(recruit?'Recruitment':'Roster',recruit?'Sign footballers with earned club coins.':'Browse your footballers and inspect their attributes.')+progression()+`<div class="filters">
     ${field('Search',`<input id="card-search" placeholder="Player or club" value="${esc(filter.search)}">`)}
@@ -292,10 +305,10 @@ function leaderboardView(){
   return section('Leaderboards','Global Ranked Rivals standings.')+`<div class="panel table-box"><table><thead><tr><th>Place</th><th>Player</th><th>Division</th><th>Rating</th><th>Best</th></tr></thead><tbody>${leaders.map((l,i)=>`<tr><td>${i+1}</td><td>${esc(l.username)}</td><td>${division(l.rating)}</td><td>${l.rating}</td><td>${l.best}</td></tr>`).join('')}</tbody></table>${leaders.length?'':`<p class="empty">${esc(leaderError||(!capabilities.progression?'Ranked play requires a configured account database.':'No ranked results yet. Play Ranked Rivals to earn your place.'))}</p>`}</div>`;
 }
 function profileView(){
-  const name=profile?.guest?'Guest Club':profile?.username??'Guest';
+  const name=browserClub()?'Local Club':profile?.guest?'Guest Club':profile?.username??'Guest';
   const heading=section('Profile','Manage your account and review your match history.',profile&&!profile.guest?btn('Sign out','logout'):'');
   if(!profile)return heading+progression()+(capabilities.progression?`<div class="panel prose"><h2>Have an account?</h2><div class="row">${btn('Sign in','auth:login','primary','user')}${btn('Create account','auth:register')}</div></div>`:'');
-  return heading+`<div class="panel profile-card"><span class="avatar large">${icon('user',30)}</span><div><h2>${esc(name)}</h2><p>Level ${1+Math.floor(profile.xp/350)} · ${profile.xp} XP · ${division(profile.rating)} ${profile.rating}</p></div>${profile.guest?btn('Secure this club','auth:register','primary','lock'):''}</div>
+  return heading+`<div class="panel profile-card"><span class="avatar large">${icon('user',30)}</span><div><h2>${esc(name)}</h2><p>Level ${1+Math.floor(profile.xp/350)} · ${profile.xp} XP · ${browserClub()?'Saved on this browser':division(profile.rating)+' '+profile.rating}</p></div>${profile.guest&&!browserClub()?btn('Secure this club','auth:register','primary','lock'):''}</div>
   <div class="profile-metrics">${[['Played',profile.played],['Wins',profile.wins],['Draws',profile.draws],['Goals',profile.goals],['Collection',profile.collected+' / '+roster.length],['Personal best',profile.best]].map(([k,v])=>`<div class="panel"><span>${k}</span><strong>${v}</strong></div>`).join('')}</div>
   <div class="panel table-box"><h2>Match history</h2>${profile.history.length?`<table><thead><tr><th>Mode</th><th>Score</th><th>Coins</th><th>XP</th><th>Rating</th></tr></thead><tbody>${profile.history.map(m=>`<tr><td>${m.mode==='solo'?'Play for Club':'Ranked Rivals'}</td><td>${m.for} – ${m.against}</td><td>+${m.coins}</td><td>+${m.xp}</td><td>${m.rating||'–'}</td></tr>`).join('')}</tbody></table>`:'<p class="empty">Eligible matches will appear here.</p>'}</div>`;
 }
@@ -319,14 +332,18 @@ function settingsView(){
   </div></section><section class="panel"><h2>Input</h2><div class="form-grid">
   ${field('Touch button size',range('touch',settings.touch,80,120))}
   ${field('Touch opacity',range('opacity',settings.opacity,45,100))}
+  ${field('Touch joystick side',`<select data-setting="mirrorTouch">${option('false','Left',String(settings.mirrorTouch))}${option('true','Right',String(settings.mirrorTouch))}</select>`)}
   ${field('Controller sensitivity',range('sensitivity',settings.sensitivity,50,150))}
+  ${field('Controller kick buttons',`<select data-setting="swapPadKick">${option('false','B / Circle shoots',String(settings.swapPadKick))}${option('true','A / Cross shoots',String(settings.swapPadKick))}</select>`)}
   ${field('Shot assistance',`<select data-setting="shooting">${['Assisted','Semi','Manual'].map(value=>option(value,value,shooting)).join('')}</select>`)}
   ${field('Passing assistance',`<select data-setting="passing">${['Assisted','Semi','Manual'].map(value=>option(value,value,passing)).join('')}</select>`)}
   ${field('Match trainer',`<select data-setting="trainer">${trainerModes.map(value=>option(value,value,settings.trainer)).join('')}</select>`)}
   ${field('Power meter',`<select data-setting="meter">${meterPositions.map(value=>option(value,value,settings.meter)).join('')}</select>`)}
   ${field('Aim guide',`<select data-setting="aimGuide">${option('true','On',String(settings.aimGuide))}${option('false','Off',String(settings.aimGuide))}</select>`)}
   </div><p>Standard gamepads use the left stick, A to pass, B to shoot, X to cross and Y for through balls.</p></section></div>
-  <section class="panel controls-panel"><div class="section-line"><h2>Keyboard bindings</h2>${btn('Reset bindings','reset-keys')}</div><div class="bindings">${Object.entries(settings.keys).map(([k,v])=>`<button class="keybind" data-act="bind:${k}"><span>${k==='shot'?'Shoot':k==='switch'?'Switch player':k}</span><kbd>${esc(v.replace('Key','').replace('Left',''))}</kbd></button>`).join('')}</div></section>`;
+  <section class="panel controls-panel"><div class="section-line"><h2>Keyboard and mouse</h2>${btn('Reset bindings','reset-keys')}</div><div class="bindings">${Object.entries(settings.keys).map(([k,v])=>`<button class="keybind" data-act="bind:${k}"><span>${esc(bindingName(k as keyof typeof bindings))}</span><kbd>${esc(bindingLabel(v))}</kbd></button>`).join('')}</div></section>
+  <section class="panel controls-panel"><h2>Touch skill gestures</h2><div class="form-grid">${Object.entries(settings.touchSkills).map(([dir,value])=>field(dir==='tap'?'Tap Sprint & Skill':'Swipe '+dir,
+    `<select data-touch-skill="${dir}">${skills.map(skill=>option(skill,skillNames[skill],value)).join('')}</select>`)).join('')}</div></section>`;
 }
 function shopView(){
   return section('Shop','Preview and select your home stadium.')+`<div class="mode-grid">
@@ -343,15 +360,17 @@ function show(title:string,body:string,wide=false){
 }
 function closeModal(){if(modal.open)modal.close();editSlot=-1;}
 function cardDetail(id:string){
-  const c=byId.get(id);if(!c)return;
+  const c=ownedCard(id);if(!c)return;
   if(editSlot>=0){
-    const present=squad.ids.indexOf(id);
+    const role=formations[squad.formation][editSlot];
+    if((role==='GK')!==(c.position==='GK'))return;
+    const present=squad.ids.findIndex(value=>byId.get(value)?.playerId===c.playerId);
     if(present>=0)[squad.ids[editSlot],squad.ids[present]]=[squad.ids[present],squad.ids[editSlot]];
     else squad.ids[editSlot]=id;
     closeModal();render();return;
   }
   if(compare&&compare!==id){
-    const other=byId.get(compare);compare=undefined;
+    const other=ownedCard(compare);compare=undefined;
     if(other){
       show('Compare footballers',`<div class="compare-cards">${playerCard(other)}${playerCard(c)}</div><div class="stat-table">${attributes.map(a=>`<div><b>${other.attributes[a]}</b><span>${a}</span><b>${c.attributes[a]}</b></div>`).join('')}</div>`,true);return;
     }
@@ -362,8 +381,22 @@ function cardDetail(id:string){
   const names=['Pace','Shooting','Passing','Dribbling','Defending','Physical'];
   show(c.name,`<div class="detail-grid">${art?`<figure class="player-showcase"><img src="${art.body}" alt="${esc(c.name)} in a pixel-art kit"><figcaption>${c.position} · No. ${c.number}</figcaption></figure>`:playerCard(c,quantity,true)}<div><div class="detail-data">${metrics.map(([k,v])=>`<div><small>${k}</small><strong>${esc(v)}</strong></div>`).join('')}</div><div class="attribute-list">${attributes.map((key,i)=>`<div><span>${names[i]}</span><div class="retro-bar" role="meter" aria-label="${names[i]}" aria-valuemin="0" aria-valuemax="99" aria-valuenow="${c.attributes[key]}"><i style="width:${c.attributes[key]}%"></i></div><strong>${c.attributes[key]}</strong></div>`).join('')}</div></div></div><div class="row">
   ${screen==='recruit'&&!quantity?btn('Recruit · '+coins(price(c.rarity)),'confirm-recruit:'+id,'primary','coin'):''}
-  ${quantity>1?btn('Exchange duplicate','confirm-exchange:'+id,'secondary','coin'):''}
+  ${quantity?btn('Develop footballer','training:'+id,'primary','bolt'):''}${quantity>1?btn('Exchange duplicate','confirm-exchange:'+id,'secondary','coin'):''}
   ${screen==='recruit'||screen==='collection'?btn(compare===id?'Cancel comparison':'Compare','compare:'+id):''}</div>`,true);
+}
+function developmentView(id:string){
+  const base=byId.get(id),card=ownedCard(id);
+  if(!base||!card||!profile?.inventory[id])return;
+  const state=profile.development[id]??untrained;
+  const names=['Pace','Shooting','Passing','Dribbling','Defending','Physical','Weak foot','Skill moves'];
+  show('Develop '+card.name,`<div class="detail-grid">${playerCard(card,profile.inventory[id],true)}<div>
+    <p>${card.position} · Level ${1+Math.min(12,Math.floor(state.xp/120))} · ${state.xp} XP</p>
+    <p><strong>${trainingPoints(state)} training points available</strong></p>
+    <div class="stat-table">${trainings.map((key,i)=>{
+      const value=key==='skills'?card.stars:key==='foot'?card.weakFoot:card.attributes[key];
+      const allowed=train(base,state,key);
+      return `<div><b>${value}</b><span>${names[i]}</span><button class="btn" data-act="upgrade:${id}:${key}" ${allowed?'':'disabled'} aria-label="Upgrade ${names[i]}">+1</button></div>`;
+    }).join('')}</div></div></div>`,true);
 }
 function setupDialog(kind:string){
   const title={kickoff:'Match preview',season:'Season match preview',private:'Create a private room',local:'Local Multiplayer',solo:'Play for Club'}[kind]??'Match setup';
@@ -382,7 +415,8 @@ function previewClubs(teams:[number,number],form=''){
 const away={...defaultSheet,ids:autoLineup(roster.filter(c=>c.overall>=69&&c.overall<=78)).map(c=>c.id)};
 function startOffline(config:Partial<Config>,featured?:FeaturedPlayer,local?:LocalPresentation){
   closeModal();sound.init();sound.play('Kickoff');
-  const home=featured?{...defaultSheet,ids:starter.map((id,i)=>i==={CM:6,ST:9,WG:10}[featured.position]?featuredCardId(featured.id):id)}:squad;
+  const home=featured?{...defaultSheet,ids:starter.map((id,i)=>i==={CM:6,ST:9,WG:10}[featured.position]?featuredCardId(featured.id):id)}:
+    {...squad,development:profile?.development};
   game=new MatchScreen(settings,sound,()=>{game=undefined;if(local?.season)screen='season';render();},config,local?.side===1?[away,home]:[home,away],undefined,local);
 }
 function featuredDialog(){
@@ -416,7 +450,7 @@ async function purchase(kind:string,item:string){
   const keyName=kind+':'+item;
   if(!pendingPurchase||pendingPurchase.id!==keyName)pendingPurchase={id:keyName,key:crypto.randomUUID()};
   try{
-    const result=await api<{cards:string[];delta:number;profile:Profile}>(kind,{item,key:pendingPurchase.key});
+    const result=browserClub()?browserPurchase(kind,item):await api<{cards:string[];delta:number;profile:Profile}>(kind,{item,key:pendingPurchase.key});
     pendingPurchase=undefined;setProfile(result.profile,false);render();
     if(kind==='pack'){
       sound.play('pack');
@@ -449,7 +483,8 @@ async function action(value:string){
   if(cmd==='new-season'){saveCareer(nextCampaign(careerState()));navigate('season');return;}
   if(cmd==='stadium'){selectedStadium=arg as Config['stadium'];setup.stadium=selectedStadium;localStorage.setItem('football-stadium',JSON.stringify(arg));render();toast(arg+' selected.');return;}
   if(cmd==='guest'){
-    const r=await api<{profile:Profile}>('guest',{});setProfile(r.profile);if(socket.connected&&!seat)socket.disconnect();
+    const club=browserClub()?createBrowserClub():(await api<{profile:Profile}>('guest',{})).profile;
+    setProfile(club);if(socket.connected&&!seat)socket.disconnect();
     render();toast('Guest club created · 5,000 coins and a starting XI.');return;
   }
   if(cmd==='auth'){loginModal(arg);return;}
@@ -469,37 +504,64 @@ async function action(value:string){
     return;
   }
   if(cmd==='card'){cardDetail(arg);return;}
+  if(cmd==='training'){developmentView(arg);return;}
+  if(cmd==='upgrade'){
+    const next=browserClub()?browserUpgrade(arg,extra as Training):(await api<{profile:Profile}>('upgrade',
+      {card:arg,field:extra,expected:profile?.development[arg]?.boosts[extra as Training]??0})).profile;
+    setProfile(next,false);render();developmentView(arg);return;
+  }
   if(cmd==='compare'){compare=compare===arg?undefined:arg;closeModal();refreshCollection();return;}
   if(cmd==='page'){filter.page+=Number(arg);refreshCollection();document.getElementById('card-results')?.scrollIntoView({block:'start'});return;}
   if(cmd==='confirm-pack'||cmd==='confirm-recruit'||cmd==='confirm-exchange'){confirmBuy(cmd.slice(8),arg);return;}
   if(cmd==='buy'){await purchase(arg,extra);return;}
   if(cmd==='skip-reveal'){modal.querySelector('.reveal-grid')?.classList.remove('anim');return;}
   if(cmd==='claim'){
-    const r=await api<{profile:Profile}>('objective',{item:arg});setProfile(r.profile,false);render();toast('Objective reward claimed.');return;
+    const next=browserClub()?browserClaim(arg):(await api<{profile:Profile}>('objective',{item:arg})).profile;
+    setProfile(next,false);render();toast('Objective reward claimed.');return;
   }
   if(cmd==='slot'){
     editSlot=Number(arg);
-    show('Choose a footballer',`<p>Starting position · ${formations[squad.formation][editSlot]}</p><div class="pick-grid">${owned().sort((a,b)=>b.overall-a.overall).map(c=>playerCard(c,0,true)).join('')}</div>`,true);return;
+    const role=formations[squad.formation][editSlot];
+    if(!role)return;
+    show('Choose a footballer',`<p>Starting position · ${role}</p><div class="pick-grid">${owned().filter(c=>(c.position==='GK')===(role==='GK'))
+      .sort((a,b)=>Number(b.position===role)-Number(a.position===role)||b.overall-a.overall).map(c=>playerCard(c,0,true)).join('')}</div>`,true);return;
   }
   if(cmd==='auto-squad'){squad.ids=autoLineup(owned(),squad.formation).map(c=>c.id);render();return;}
   if(cmd==='save-squad'){
     if(!profile){toast('Squad selected for this browser session.');return;}
-    const r=await api<{profile:Profile}>('squad',squad);setProfile(r.profile);render();toast('Squad saved.');return;
+    if(browserClub()){
+      const club=readBrowserClub()!;
+      if(!/^[\p{L}\p{N} _-]{1,24}$/u.test(squad.name))throw new Error('Choose a squad name of 1–24 characters.');
+      setProfile(saveBrowserClub({...club,squad}));
+    }else setProfile((await api<{profile:Profile}>('squad',squad)).profile);
+    render();toast('Squad saved.');return;
   }
   if(cmd==='reset-keys'){settings.keys={...bindings};persistSettings();render();return;}
   if(cmd==='bind'){
-    show('Remap '+arg,'<p>Press the new key while this dialog is open.</p>');
-    const capture=(e:KeyboardEvent)=>{
-      if(!modal.open){window.removeEventListener('keydown',capture,true);return;}
-      e.preventDefault();e.stopPropagation();
+    show('Remap '+bindingName(arg as keyof typeof bindings),'<p>Press a key or choose a mouse button.</p><p data-binding-note role="status"></p><div class="row"><button type="button" class="btn" data-mouse-bind="Mouse0">M1</button><button type="button" class="btn" data-mouse-bind="Mouse2">M2</button></div>');
+    const listeners=new AbortController();
+    let conflictCode='';
+    const bind=(code:string)=>{
       const key=arg as keyof typeof bindings;
-      const existing=(Object.keys(settings.keys) as (keyof typeof bindings)[]).find(k=>settings.keys[k]===e.code&&k!==key);
+      const existing=(Object.keys(settings.keys) as (keyof typeof bindings)[]).find(k=>settings.keys[k]===code&&k!==key);
+      if(existing&&conflictCode!==code){
+        conflictCode=code;
+        modal.querySelector('[data-binding-note]')!.textContent=`${bindingLabel(code)} controls ${bindingName(existing)}. Press it again to swap bindings.`;
+        return;
+      }
       if(existing)settings.keys[existing]=settings.keys[key];
-      settings.keys[key]=e.code;persistSettings();closeModal();render();
-      window.removeEventListener('keydown',capture,true);
+      settings.keys[key]=code;persistSettings();closeModal();render();
+      listeners.abort();
     };
-    window.addEventListener('keydown',capture,true);
-    modal.addEventListener('close',()=>window.removeEventListener('keydown',capture,true),{once:true});
+    const capture=(e:KeyboardEvent)=>{
+      if(!modal.open||e.repeat||e.altKey||e.ctrlKey||e.metaKey)return;
+      if(e.code==='Escape')return;
+      e.preventDefault();e.stopPropagation();
+      bind(e.code);
+    };
+    window.addEventListener('keydown',capture,{capture:true,signal:listeners.signal});
+    for(const b of modal.querySelectorAll<HTMLButtonElement>('[data-mouse-bind]'))b.addEventListener('click',()=>bind(b.dataset.mouseBind!),{signal:listeners.signal});
+    modal.addEventListener('close',()=>listeners.abort(),{once:true});
   }
 }
 function refreshCollection(){
@@ -534,10 +596,17 @@ document.addEventListener('submit',e=>{
       setup={...defaultConfig,teams,seconds:Number(data.get('customSeconds')||data.get('seconds')),difficulty:Number(data.get('difficulty')),classic:data.get('rules')==='classic',
         stadium:data.get('stadium') as Config['stadium'],weather:data.get('weather') as Config['weather'],offside:rules==='both'||rules==='offside',
         fouls:rules==='both'||rules==='fouls',assist:settings.assist,passing,shooting,gameplay:choice==='Competitive'||choice==='Arcade'?choice:'Authentic'};
-      if(mode==='private'||mode==='solo'){
+      if(mode==='private'||mode==='solo'&&!browserClub()){
+        if(mode==='solo')setProfile((await api<{profile:Profile}>('squad',squad)).profile);
         await onlineEvent('open',{mode,config:setup});closeModal();if(mode==='private')navigate('online');
       }else{
         const local:LocalPresentation={kits:[data.get('homeKit')==='alternate',data.get('awayKit')==='alternate']};
+        if(mode==='solo'&&browserClub())local.clubResult=(state,active)=>{
+          const result=browserResult(state,active);
+          if(!result)return 'Move and play throughout the match to earn club rewards.';
+          setProfile(result.profile,false);
+          return `+${result.coins} coins · +${result.xp} XP`;
+        };
         if(fixture){
           local.side=fixture.home===0?0:1;
           local.season={title:`Matchday ${round+1} · Aurora League`,fitness:career.fitness,save:score=>{
@@ -578,8 +647,13 @@ document.addEventListener('change',e=>{
   if(target.id==='squad-tactic')squad.tactic=target.value as Tactic;
   if(target.dataset.filter){filter[target.dataset.filter as Exclude<keyof typeof filter,'page'>]=target.value;filter.page=0;refreshCollection();}
   const setting=target.dataset.setting;
+  const direction=target.dataset.touchSkill as keyof typeof defaultTouchSkills|undefined;
+  if(direction&&Object.hasOwn(defaultTouchSkills,direction)&&skills.includes(target.value as Skill)){
+    settings.touchSkills[direction]=target.value as Skill;
+    persistSettings();
+  }
   if(target.tagName==='SELECT'&&setting){
-    if(setting==='motion'||setting==='contrast'||setting==='assist'||setting==='music'||setting==='aimGuide')settings[setting]=target.value==='true';
+    if(setting==='motion'||setting==='contrast'||setting==='assist'||setting==='music'||setting==='aimGuide'||setting==='mirrorTouch'||setting==='swapPadKick')settings[setting]=target.value==='true';
     if((setting==='quality'||setting==='mobileQuality')&&['Auto','Low','Medium','High'].includes(target.value))settings[setting]=target.value as Settings['quality'];
     if(setting==='passing'&&['Assisted','Semi','Manual'].includes(target.value)){
       passing=target.value as PassingAssist;localStorage.setItem('football-passing',JSON.stringify(passing));
@@ -606,7 +680,7 @@ document.addEventListener('drop',e=>{
   const value=e.dataTransfer?.getData('text/plain');
   if(!value||!/^\d{1,2}$/.test(value))return;
   const from=Number(value),to=Number(target.dataset.slot);
-  if(from!==to&&from>=0&&from<11){[squad.ids[from],squad.ids[to]]=[squad.ids[to],squad.ids[from]];render();}
+  if(from!==to&&from>0&&to>0&&from<11){[squad.ids[from],squad.ids[to]]=[squad.ids[to],squad.ids[from]];render();}
 });
 modal.addEventListener('close',()=>{editSlot=-1;});
 let menuPad='';
@@ -635,6 +709,7 @@ void (async()=>{
   try{
     capabilities=await api<typeof capabilities>('capabilities');service='up';
     if(capabilities.progression)await fresh(true);
+    else if(browserClub())setProfile(readBrowserClub());
     if(sessionStorage.getItem('football-seat')){screen='online';socket.connect();}
     if(screen==='leaderboard'&&capabilities.progression)void loadLeaders();
   }catch{service='down';}

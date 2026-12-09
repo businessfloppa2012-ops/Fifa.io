@@ -8,7 +8,7 @@ export {portrait} from './sprites.ts';
 
 type Player=Snapshot['players'][number];
 type Ctx=CanvasRenderingContext2D;
-export const cameras=['Broadcast','Wide','Tactical','Touchline'] as const;
+export const cameras=['Broadcast','Wide','Tactical','Classic Retro','Close','Full Pitch','Touchline'] as const;
 export type Visuals={zoom:number;motion:boolean;contrast:boolean;quality:'High'|'Medium'|'Low';
   camera:typeof cameras[number];playerSize:number;touchDevice:boolean};
 const PALETTE={cream:'#ebedc5',ink:'#13263a',shade:'#163c3c',grass:['#287851','#2c8257'],stands:['#203654','#152b45'],fans:['#f0cb87','#bae2cd','#77779a','#d1837a','#5bb398','#f1e4bc']};
@@ -45,15 +45,16 @@ function scene(stadium:string){
   for(let i=0;i<1000;i++)fill(c,i%2?'#ffffff10':'#0d3f4350',(i*37+noise(i)*13)%width,(i*83+noise(i)*7)%height,2,1);
   c.strokeStyle=PALETTE.cream;c.lineWidth=1;
   c.strokeRect(.5,.5,width,height);
-  fill(c,PALETTE.cream,px(525),0,1,height);
-  c.beginPath();c.arc(px(525)+.5,mid+.5,px(91),0,2*Math.PI);c.stroke();
-  fill(c,PALETTE.cream,px(525)-1,mid-1,3,3);
+  const center=px(FIELD.w/2);
+  fill(c,PALETTE.cream,center,0,1,height);
+  c.beginPath();c.arc(center+.5,mid+.5,px(FIELD.centerRadius),0,2*Math.PI);c.stroke();
+  fill(c,PALETTE.cream,center-1,mid-1,3,3);
   for(const end of [0,width]){
     const dir=end===0?1:-1;
-    c.strokeRect(end+.5,mid-px(202)+.5,dir*px(165),px(404));
-    c.strokeRect(end+.5,mid-px(92)+.5,dir*px(55),px(184));
-    fill(c,PALETTE.cream,end+dir*px(110)-1,mid-1,3,3);
-    c.beginPath();c.arc(end+dir*px(110)+.5,mid+.5,px(91),end===0?-.92:Math.PI-.92,end===0?.92:Math.PI+.92);c.stroke();
+    c.strokeRect(end+.5,mid-px(FIELD.boxHalfWidth)+.5,dir*px(FIELD.boxDepth),px(FIELD.boxHalfWidth*2));
+    c.strokeRect(end+.5,mid-px(FIELD.sixHalfWidth)+.5,dir*px(FIELD.sixDepth),px(FIELD.sixHalfWidth*2));
+    fill(c,PALETTE.cream,end+dir*px(FIELD.penalty)-1,mid-1,3,3);
+    c.beginPath();c.arc(end+dir*px(FIELD.penalty)+.5,mid+.5,px(FIELD.centerRadius),end===0?-.92:Math.PI-.92,end===0?.92:Math.PI+.92);c.stroke();
     for(const top of [0,height]){
       c.beginPath();
       const quadrant=end===0?(top===0?0:1.5):(top===0?.5:1);
@@ -67,10 +68,10 @@ function scene(stadium:string){
     c.strokeStyle=PALETTE.cream;c.strokeRect(x+.5,y+.5,14,goal);c.strokeStyle=PALETTE.cream;
   }
   c.font='bold 7px monospace';c.textAlign='center';
-  for(let i=0;i<7;i++){
+  for(let i=0;i<8;i++){
     fill(c,i%2?'#eac577':'#244466',i*78-34,-29,75,11);
     c.fillStyle=i%2?'#142234':'#f9e9bd';
-    c.fillText(['RETRO LEAGUE','MATCHDAY','THE TERRACE','NIGHT PARK','AURORA','STAND 90','TOUCHLINE'][i],i*78+3,-21);
+    c.fillText(['RETRO LEAGUE','MATCHDAY','THE TERRACE','NIGHT PARK','AURORA','STAND 90','TOUCHLINE','RETRO LEAGUE'][i],i*78+3,-21);
   }
   for(const x of [146,295]){fill(c,'#9aacb2',x,height+25,43,2);fill(c,'#263c58',x,height+27,43,6);}
   return canvas;
@@ -94,6 +95,8 @@ export class Pitch {
   private centerX=0;
   private centerY=0;
   private cssScale=1;
+  private viewWidth=0;
+  private viewHeight=0;
   private spriteSize=24;
   private radarTick=-99;
   private lastTick=-1;
@@ -105,6 +108,7 @@ export class Pitch {
   draw(s:Snapshot,side:Side,v:Visuals,now:number,replay=false,aim?:Input,kits?:[boolean,boolean]){
     const {canvas,c}=this,w=canvas.clientWidth,h=canvas.clientHeight;
     if(!w||!h)return;
+    this.viewWidth=w;this.viewHeight=h;
     const targetHeight=v.quality==='High'?384:v.quality==='Medium'?316:244;
     const ratio=Math.min(1,targetHeight/h,(v.quality==='High'?740:560)/w);
     const width=Math.round(w*ratio),height=Math.round(h*ratio);
@@ -112,9 +116,10 @@ export class Pitch {
     this.cssScale=w/width;
     if(!this.art||this.stadium!==s.config.stadium){this.stadium=s.config.stadium;this.art=scene(this.stadium);}
     const follow=s.players[s.selected[side]],ball=s.ball;
-    const factor=v.camera==='Wide'?.83:v.camera==='Tactical'?.91:v.camera==='Touchline'?1.17:1;
-    const fit=Math.min(width/680,height/800);
-    const scale=(fit*(width>height*1.24?1.41:1.74))*factor*(v.zoom/100)*(replay?1.14:1);
+    const factor:Record<Visuals['camera'],number>={Broadcast:.94,Wide:.79,Tactical:.85,'Classic Retro':1,Close:1.23,Touchline:1.12,'Full Pitch':1};
+    const fit=Math.min(width/680,height/800),full=v.camera==='Full Pitch'&&!replay;
+    const scale=(full?Math.min(width/(FIELD.w+100),height/(FIELD.h+112)):
+      (fit*(width>height*1.24?1.41:1.74))*factor[v.camera])*(v.zoom/100)*(replay?1.14:1);
     this.scale=scale;
     this.depthScale=scale*(width>height*1.24?.73:.86);
     this.centerX=width/2;this.centerY=height*.54;
@@ -122,8 +127,8 @@ export class Pitch {
     const ease=v.motion?1-Math.exp(-5.5*Math.min(.16,Math.max(.01,(now-this.clock)/1000))):1;
     this.clock=now;
     const swingX=Math.max(0,FIELD.w/2+65-width/(2*scale)),swingY=Math.max(0,FIELD.h/2+38-height/(2*this.depthScale));
-    this.cameraX+=(clamp(x,FIELD.w/2-swingX,FIELD.w/2+swingX)-this.cameraX)*ease;
-    this.cameraY+=(clamp(y,FIELD.h/2-swingY,FIELD.h/2+swingY)-this.cameraY)*ease;
+    this.cameraX+=((full?FIELD.w/2:clamp(x,FIELD.w/2-swingX,FIELD.w/2+swingX))-this.cameraX)*ease;
+    this.cameraY+=((full?FIELD.h/2:clamp(y,FIELD.h/2-swingY,FIELD.h/2+swingY))-this.cameraY)*ease;
     fill(c,PALETTE.ink,0,0,width,height);
     const artScale=scale/SCALE,artDepth=this.depthScale/SCALE;
     c.drawImage(this.art,Math.round(this.x(0)-PITCH_X*artScale),Math.round(this.y(0)-PITCH_Y*artDepth),
@@ -145,7 +150,7 @@ export class Pitch {
       let status=this.actors[p.id];
       if(status?.pose!==pose||status.windup!==charged){status={pose,tick:s.tick,windup:charged};this.actors[p.id]=status;}
       const time=Math.floor((clip.loop?s.tick+p.id*7:Math.max(0,s.tick-status.tick))*clip.fps/60);
-      const contact=pose==='rainbow'||pose==='heel'?0:clip.contact??0;
+      const contact=pose==='rainbow'||pose==='heel'||pose==='sombrero'?0:clip.contact??0;
       const frame=charged?0:v.motion?(clip.loop?time%clip.frames.length:Math.min(time+contact,clip.frames.length-1)):Math.min(clip.contact??0,clip.frames.length-1);
       fill(c,selected?'#ffd978':'#143d40aa',x-4,y+1,9,2);
       this.atlas.draw(c,x,y,size,card?.look??0,p.role==='GK'?this.keeperKits[p.team]:colors[p.team],facing(p.dx,p.dy),pose,frame,
@@ -168,7 +173,7 @@ export class Pitch {
         fill(c,'#d5e8e396',x,y,1,s.config.weather==='Rain'?3:1);
       }
     }
-    if(s.tick-this.radarTick>=4||this.radarTick<0){drawRadar(this.radar,s,v.contrast);this.radarTick=s.tick;}
+    if(s.tick-this.radarTick>=(v.quality==='Low'?8:4)||this.radarTick<0){drawRadar(this.radar,s,v.contrast);this.radarTick=s.tick;}
   }
   private kit(s:Snapshot,side:Side,v:Visuals,alternate?:boolean):Kit{
     const club=getClub(s.config,side);
@@ -189,7 +194,7 @@ export class Pitch {
   }
   locate(p:Player){
     const x=this.x(p.x)*this.cssScale,y=this.y(p.y)*this.cssScale;
-    if(x<38||x>this.canvas.clientWidth-38||y<47||y>this.canvas.clientHeight-22)return;
+    if(x<38||x>this.viewWidth-38||y<47||y>this.viewHeight-22)return;
     return {x,y,head:y-this.spriteSize*.75*this.cssScale};
   }
 }
