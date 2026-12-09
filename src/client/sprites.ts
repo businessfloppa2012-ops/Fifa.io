@@ -6,7 +6,7 @@ type Point=readonly [number,number];
 type Ctx=CanvasRenderingContext2D;
 export type Kit={main:string;shade:string;shorts:string};
 export type Facing='left'|'right'|'up'|'down';
-export type Pose='idle'|'run'|'sprint'|'jockey'|'pass'|'shot'|'roll'|'rainbow'|'heel'|'header'|'volley'|'bicycle'|'tackle'|'slide'|'ready'|'catch'|'dive'|'balance'|'celebrate'|'stepover'|'roulette'|'elastico'|'dragBack'|'fakeShot'|'croqueta'|'sombrero';
+export type Pose='idle'|'walk'|'run'|'sprint'|'jockey'|'pass'|'shot'|'roll'|'rainbow'|'heel'|'header'|'volley'|'bicycle'|'tackle'|'slide'|'ready'|'catch'|'dive'|'balance'|'celebrate'|'stepover'|'roulette'|'elastico'|'dragBack'|'fakeShot'|'croqueta'|'sombrero';
 type Frame=readonly [Point,Point,Point,Point,number,number];
 export const SPRITE={width:32,height:32,footX:16,footY:26} as const;
 const ink='#182239', white='#fff2d1';
@@ -16,6 +16,7 @@ const idle=[[-3,0],[3,0],[-6,-7],[6,-7],0,0] as const;
 // Each frame stores two feet, two hands, body lean and elevation from the foot anchor.
 export const clips:Record<Pose,{fps:number;loop:boolean;contact?:number;frames:readonly Frame[]} >={
   idle:{fps:3,loop:true,frames:[idle,[[-3,0],[3,0],[-6,-8],[6,-8],0,0]]},
+  walk:{fps:6,loop:true,frames:[[[-4,0],[3,-1],[-5,-8],[5,-10],0,0],[[3,-1],[-4,0],[-5,-10],[5,-8],0,0]]},
   run:{fps:12,loop:true,frames:[[[-6,0],[3,-3],[-7,-9],[6,-12],1,0],[[-3,0],[2,-1],[-5,-9],[6,-7],1,1],[[4,-3],[-5,0],[-6,-12],[7,-9],1,0],[[2,-1],[-3,0],[-6,-8],[6,-9],1,1]]},
   sprint:{fps:16,loop:true,frames:[[[-7,-1],[5,-4],[-7,-7],[8,-13],2,1],[[-4,0],[4,-3],[-5,-9],[7,-10],2,2],[[6,-4],[-6,0],[-8,-13],[7,-7],3,1],[[3,-3],[-4,0],[-7,-10],[6,-9],2,2]]},
   jockey:{fps:8,loop:true,frames:[[[-5,0],[5,0],[-8,-10],[7,-10],0,-1],[[-6,0],[3,0],[-8,-10],[8,-9],-1,-1]]},
@@ -48,7 +49,7 @@ const actions:Partial<Record<Snapshot['players'][number]['action'],Pose>>={kick:
 export function poseFor(p:Snapshot['players'][number]):Pose{
   if(actions[p.action])return actions[p.action]!;
   const speed=p.vx*p.vx+p.vy*p.vy;
-  return speed>4750?'sprint':speed>100?'run':p.role==='GK'?'ready':'idle';
+  return speed>4750?'sprint':speed>2304?'run':speed>81?'walk':p.role==='GK'?'ready':'idle';
 }
 export function facing(x:number,y:number):Facing{
   return Math.abs(x)>.72*Math.abs(y)?x<0?'left':'right':y<0?'up':'down';

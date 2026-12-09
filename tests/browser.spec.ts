@@ -59,6 +59,30 @@ test('clubhouse starts a live practice pitch, charges a shot, pauses and exits',
   await expect(page.getByRole('heading',{name:'RETRO LEAGUE',exact:true})).toBeVisible();
   expect(errors).toEqual([]);
 });
+test('close dribble uses two generated walk frames and shows the controlled footballer',async({page,browserName},info)=>{
+  test.skip(browserName==='firefox','Walk frames are covered in Chromium and WebKit');
+  await page.setViewportSize({width:1264,height:452});
+  await page.addInitScript(()=>{
+    const columns=new Set<number>();
+    Object.defineProperty(window,'walkColumns',{value:columns});
+    const draw=CanvasRenderingContext2D.prototype.drawImage;
+    CanvasRenderingContext2D.prototype.drawImage=function(this:CanvasRenderingContext2D,...args:Parameters<CanvasRenderingContext2D['drawImage']>){
+      const atlas=args[0];
+      if(this.canvas.classList.contains('field-canvas')&&atlas instanceof HTMLCanvasElement&&atlas.width===384&&atlas.height===64&&args[1]<128)columns.add(args[1]);
+      return Reflect.apply(draw,this,args);
+    } as typeof draw;
+  });
+  await page.goto('/?controls=1');
+  await page.getByRole('button',{name:/Practice Arena/}).click();
+  await expect(page.locator('[data-player-name]')).toHaveText('7 Ronaldo');
+  await expect(page.locator('.athlete-identity img')).toHaveAttribute('src',/ronaldo-portrait.png$/);
+  await page.screenshot({path:info.outputPath('match-capture-viewport.png')});
+  const start=await state(page);
+  await page.keyboard.down('KeyQ');await page.keyboard.down('KeyD');
+  await expect.poll(async()=>(await state(page)).x-start.x).toBeGreaterThan(8);
+  await expect.poll(()=>page.evaluate(()=>Array.from((window as unknown as {walkColumns:Set<number>}).walkColumns).sort((a,b)=>a-b))).toEqual([0,64]);
+  await page.keyboard.up('KeyD');await page.keyboard.up('KeyQ');
+});
 test('desktop, phone and tablet widths stay inside the viewport',async({page},info)=>{
   await page.goto('/');
   await page.evaluate(()=>document.fonts.ready);

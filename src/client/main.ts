@@ -15,7 +15,7 @@ import type {FeaturedPlayer} from '../shared/featured.ts';
 import {division,objectives,packs,price} from '../shared/economy.ts';
 import type {Profile} from '../shared/economy.ts';
 import {Sound} from './audio.ts';
-import {MatchScreen} from './game.ts';
+import {playerLabelModes,MatchScreen} from './game.ts';
 import type {LocalPresentation,Settings} from './game.ts';
 import {bindingLabel,bindingName,bindings,defaultTouchSkills,migrateBindings} from './input.ts';
 import {skillNames,skills} from '../shared/actions.ts';
@@ -38,7 +38,7 @@ modal.className='modal';document.body.append(modal);
 const toaster=document.createElement('div');toaster.className='toast-stack';toaster.setAttribute('aria-live','polite');document.body.append(toaster);
 const stored=<T>(key:string,fallback:T):T=>{try{return JSON.parse(localStorage.getItem(key)??'null')??fallback;}catch{return fallback;}};
 const defaults:Settings={zoom:100,motion:!matchMedia('(prefers-reduced-motion: reduce)').matches,contrast:false,quality:'Auto',playerSize:112,
-  volume:45,music:false,aimGuide:true,touch:100,opacity:80,sensitivity:100,fps:60,mobileFps:60,mobileQuality:'Auto',trainer:'Beginner',meter:'HUD',
+  volume:45,music:false,aimGuide:true,touch:100,opacity:80,sensitivity:100,fps:60,mobileFps:60,mobileQuality:'Auto',playerLabels:'Nearby',trainer:'Beginner',meter:'HUD',
   assist:true,keys:{...bindings},camera:'Broadcast',controlVersion:2,touchSkills:{...defaultTouchSkills},mirrorTouch:false,swapPadKick:false};
 const saved=stored('football-settings',defaults);
 const settings={...defaults,...saved,keys:migrateBindings(saved.keys,saved.controlVersion),controlVersion:2,
@@ -327,6 +327,7 @@ function settingsView(){
   ${field('Phone/tablet frame-rate limit',fps('mobileFps'))}
   ${field('Camera zoom',range('zoom',settings.zoom,90,125))}
   ${field('Player size',range('playerSize',settings.playerSize,90,145))}
+  ${field('Player labels',`<select data-setting="playerLabels">${playerLabelModes.map(value=>option(value,value,settings.playerLabels)).join('')}</select>`)}
   ${field('Audio volume',range('volume',settings.volume,0,100))}
   ${field('Menu music',`<select data-setting="music">${option('true','On',String(settings.music))}${option('false','Off',String(settings.music))}</select>`)}
   ${field('Motion effects',`<select data-setting="motion">${option(String(true),'Enabled',String(settings.motion))}${option(String(false),'Reduced',String(settings.motion))}</select>`)}
@@ -684,6 +685,7 @@ document.addEventListener('change',e=>{
     if(setting==='shooting'&&['Assisted','Semi','Manual'].includes(target.value)){
       shooting=target.value as PassingAssist;localStorage.setItem('football-shooting',JSON.stringify(shooting));
     }
+    if(setting==='playerLabels'&&playerLabelModes.includes(target.value as Settings['playerLabels']))settings.playerLabels=target.value as Settings['playerLabels'];
     if(setting==='trainer'&&trainerModes.includes(target.value as Settings['trainer']))settings.trainer=target.value as Settings['trainer'];
     if(setting==='meter'&&meterPositions.includes(target.value as Settings['meter']))settings.meter=target.value as Settings['meter'];
     if(setting==='camera'&&cameras.includes(target.value as Settings['camera']))settings.camera=target.value as Settings['camera'];

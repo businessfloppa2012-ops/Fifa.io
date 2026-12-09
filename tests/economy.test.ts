@@ -53,6 +53,7 @@ test('concurrent requests debit once, invalid purchases roll back, account survi
     while(match.phase!=='Full-time')match.step();
     const state=match.snapshot();
     state.score=[2,0];
+    state.events=[];
     await store.results('fixture-match','solo',state,[await store.session(secured.token),undefined],[900,0]);
     await store.results('fixture-match','solo',state,[await store.session(secured.token),undefined],[900,0]);
     await Promise.all([store.claim(id,'first'),store.claim(id,'first')]);

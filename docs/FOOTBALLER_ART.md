@@ -4,7 +4,7 @@ The two default International XIs field 22 different real footballers. The colle
 
 ## Assets
 
-Each illustrated player has a full-body image, card portrait, and two four-cell gameplay atlases. The PNGs total about 348 KiB. The illustrated side poses cover ready, running, dribbling, and sliding or low diving. The second sheet adds front and rear movement, striking or catching, and celebration or a high save. Skill and recovery animations combine the original poses with the shared timing and movement library in `src/client/footballer-art.ts` and `src/client/sprites.ts`.
+Each illustrated player has a full-body image, card portrait, and three gameplay atlases. The PNGs total about 441 KiB. The six-cell walk atlas adds two original stride poses each from the side, front and rear. Left-facing motion mirrors the side. The sprite renderer uses this sheet for walking and for front- and rear-facing running. The illustrated side poses cover ready, running, dribbling, and sliding or low diving. The second sheet adds front and rear movement, striking or catching, and celebration or a high save. Skill and recovery animations combine the original poses with the shared timing and movement library in `src/client/footballer-art.ts` and `src/client/sprites.ts`.
 
 The art uses separate country and club palettes for individual practice and previews. Both match sides use their selected kit colors. Club affiliations carry source URLs and a verification date. Card and international numbers stay separate from the club number.
 
@@ -19,4 +19,4 @@ npm run test:e2e
 
 ## Remaining coverage
 
-The broader priority roster, individual pose-by-pose animation for every required action and diagonal, and full bench, reserve and saved squad management remain outside the current coverage. Cloud progression and Ranked depend on the existing production account database. Physical iPhone, iPad and controller tests require device access.
+The [roster expansion queue](ROSTER_EXPANSION.md), individual pose-by-pose animation for every required action and diagonal, and full bench, reserve and saved squad management remain outside the current coverage. Cloud progression and Ranked depend on the existing production account database. Physical iPhone, iPad and controller tests require device access.

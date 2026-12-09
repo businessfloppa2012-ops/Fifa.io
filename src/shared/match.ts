@@ -95,6 +95,8 @@ export class Match {
   private lastPass: {from:number;to:number;tick:number} | undefined;
   private shot: {team:Side;on:boolean} | undefined;
   private held = 0;
+  private restartGrace = 0;
+  private pressers:[number,number]=[-1,-1];
   private skillTouch?:{player:number;at:number;kind:'rainbow'|'heel'|'sombrero';dir:Vec};
   private practiceFeed?:{player:number;at:number};
   private runs: [({id:number;expires:number;start:number;curve:number}|undefined),({id:number;expires:number;start:number;curve:number}|undefined)] = [undefined,undefined];
@@ -144,7 +146,8 @@ export class Match {
   }
   preparePractice(drill:Drill){
     if(!this.config.practice||drill==='free')return;
-    const attacker=this.players[this.selected[0]],keeper=this.players[11],passOne=this.players[8],passTwo=this.players[10];
+    const attacker=this.players[this.selected[0]],keeper=this.players[11];
+    const [passOne,passTwo]=[8,10,7].map(id=>this.players[id]).filter(player=>player!==attacker);
     const defender=this.players[2],opponent=this.players[20];
     const active=drill==='passing'?[attacker,passOne,passTwo,keeper]:drill==='defending'?[defender,opponent,keeper,this.players[0]]:[attacker,keeper];
     for(const player of this.players){player.out=!active.includes(player);player.vx=0;player.vy=0;}
@@ -183,18 +186,23 @@ export class Match {
     if (phase !== 'Goal') Object.assign(this.ball,spot);
     this.cancelInput(0);this.cancelInput(1);this.skillTouch=undefined;
     this.runs=[undefined,undefined];
-    this.skillTouch=undefined;
-  }
-  private resume() {
-    const {phase,team,spot} = this.restart;
+    this.pressers=[-1,-1];
+    this.restartGrace=0;
     if (phase === 'Kickoff') {
       for (const p of this.players) {
         Object.assign(p,p.home,{vx:0,vy:0,action:'run',anim:0});
-        if (p.team !== team && Math.abs(p.y-MID.y)<100) {
-          p.x = p.team ? Math.max(MID.x+105,p.x) : Math.min(MID.x-105,p.x);
-        }
+        if(p.role==='GK')continue;
+        const goal=p.team?FIELD.w:0,depth=Math.abs(p.home.x-goal);
+        const range=p.team===team?MID.x-36:MID.x-105;
+        p.x=goal+(p.team?-1:1)*(range*depth/(FIELD.w*.79));
       }
+      const taker=this.players.find(p=>p.team===team&&p.role==='ST'&&!p.out)??this.closest(team,spot);
+      if(taker)Object.assign(taker,{x:spot.x+(team?10:-10),y:spot.y,dx:team?-1:1,dy:0});
     }
+  }
+  private resume() {
+    const {phase,team,spot} = this.restart;
+    if(phase==='Kickoff')this.restartGrace=this.tick+(this.config.practice?0:42);
     const striker=phase==='Kickoff'?this.players.find(p=>p.team===team&&p.role==='ST'&&!p.out):undefined;
     const taker = phase === 'Goal kick' ? this.players[team*11] : striker??this.closest(team,spot);
     this.phase = 'In play';
@@ -273,8 +281,6 @@ export class Match {
       this.practiceFeed=undefined;
     }
     if (owner) {this.stats[owner.team].poss+=STEP;this.held+=STEP;}
-    const nearest = ([0,1] as Side[]).map(team =>
-      this.closest(team,this.ball,false,this.human[team] && commands[team].bits&buttons.press ? this.selected[team] : -1)?.id);
     for (const team of [0,1] as const) {
       if (!this.human[team]) continue;
       const c=commands[team], rising=c.bits & ~this.previous[team];
@@ -295,18 +301,20 @@ export class Match {
           this.selected[team]=target.id;
         }
       }
-      if (this.players[this.selected[team]]?.out) this.selected[team]=nearest[team] ?? team*11;
+      if (this.players[this.selected[team]]?.out) this.selected[team]=this.closest(team,this.ball)?.id??team*11;
       const p=this.players[this.selected[team]];
       this.humanControl(p,c,rising);
       if (rising || ((c.x || c.y) &&
         (Math.abs(clamp(p.x+p.vx*STEP,5,FIELD.w-5)-p.x)+Math.abs(clamp(p.y+p.vy*STEP,5,FIELD.h-5)-p.y)>.25))) this.activeTicks[team]++;
     }
+    const carrier=this.players[this.ball.owner];
+    this.pressers=[this.assignPress(0,carrier),this.assignPress(1,carrier)];
     for (const p of this.players) {
       if (p.out) continue;
       p.cooldown=Math.max(0,p.cooldown-STEP);
       p.contact=Math.max(0,p.contact-STEP);
       if ((p.anim-=STEP) <= 0) p.action='run';
-      if (!this.human[p.team] || this.selected[p.team] !== p.id) this.bot(p,nearest[p.team]);
+      if (!this.human[p.team] || this.selected[p.team] !== p.id) this.bot(p,this.pressers[p.team]);
       p.x=clamp(p.x+p.vx*STEP,5,FIELD.w-5);p.y=clamp(p.y+p.vy*STEP,5,FIELD.h-5);
     }
     if (this.phase !== 'In play') return;
@@ -438,6 +446,17 @@ export class Match {
     if(action===buttons.cross&&flags&buttons.shield)return 'lowCross';
     return this.shotMode[side]??chargeKind(action,flags,this.power[side]);
   }
+  private assignPress(side:Side,owner?:Player){
+    if(owner?.team===side||this.tick<this.restartGrace)return -1;
+    const human=this.human[side],selected=human?this.selected[side]:-1;
+    const called=human&&Boolean(this.input[side].bits&buttons.press);
+    const nearest=this.closest(side,this.ball,false,called?selected:-1);
+    if(!nearest||nearest.id===selected)return -1;
+    const current=this.players[this.pressers[side]];
+    if(current&&!current.out&&current.id!==selected&&
+      dist(current,this.ball)<dist(nearest,this.ball)+24)return current.id;
+    return nearest.id;
+  }
   private bot(p:Player,nearest?:number) {
     const direction=p.team ? -1:1, b=this.ball, owner=this.players[b.owner];
     const mine=owner?.team===p.team;
@@ -474,7 +493,8 @@ export class Match {
       if(this.held>(difficulty===0?.64:.34)&&distance<145+difficulty*21&&this.tick%think===p.id%think&&(lane||distance<97)){
         this.strike(p,difficulty>=4&&!nearMarker?'finesse':'shot',.57+(nearMarker?.06:.12),{...emptyInput,x:direction,y:(this.random()-.5)*(difficulty===0?1.28:.84)});
       } else if(this.held>.72&&this.tick%(think+7)===p.id%(think+7)&&(this.held>2.55||nearMarker)){
-        const mate=this.players.filter(a=>a.team===p.team&&a!==p&&a.role!=='GK'&&!a.out&&dist(a,p)>42&&dist(a,p)<280)
+        const onside=this.attackLine(p.team)+5;
+        const mate=this.players.filter(a=>a.team===p.team&&a!==p&&a.role!=='GK'&&!a.out&&a.x*direction<=onside&&dist(a,p)>42&&dist(a,p)<280)
           .map(a=>({direction:unit(delta(p,a)),rank:(a.x-p.x)*direction*.32+Math.min(55,dist(a,this.closest(other(p.team),a)??enemyGoal))-dist(a,p)*.15}))
           .sort((a,b)=>b.rank-a.rank)[0];
         if(mate)this.strike(p,difficulty>=3?'through':'pass',.43,{...emptyInput,...mate.direction});
@@ -490,21 +510,46 @@ export class Match {
         y:clamp(p.home.y+run.curve*56*Math.sin(progress*Math.PI),24,FIELD.h-24)}),true);
       return;
     }
-    if (!mine && p.id===nearest && (gap < (ai ? profile.pressReach+difficulty*19 : 142) || press)) {
-      const contain=(!ai&&owner)?unit(delta(owner,p)):{x:0,y:0};
-      const lead=owner?.team===p.team?0:.028*difficulty;
-      const aim={x:b.x+b.vx*lead+contain.x*32,y:b.y+b.vy*lead+contain.y*32};
-      this.drive(p,delta(p,aim),(press||ai&&difficulty>0)&&gap>35&&p.stamina>(ai?18:8));
-      const interval=profile.aiThink+Math.max(0,6-difficulty)*7;
-      if(owner&&gap<24&&ai&&this.tick%interval===p.id%interval)this.tackle(p,false,false);
+    if (!mine && p.id===nearest && (gap < (ai ? profile.pressReach+difficulty*13 : 110) || press)) {
+      if(!owner){
+        this.drive(p,delta(p,b),press&&gap>45&&p.stamina>18);
+        return;
+      }
+      const interval=94-difficulty*10;
+      const slow=Math.hypot(owner.vx,owner.vy)<17;
+      const exposed=dist(b,owner)>17.5&&this.held>.48;
+      const window=(this.tick+p.id*13)%interval;
+      const committing=(press||ai)&&(exposed||this.held>(slow?1.05:2.4)-difficulty*.14)&&window<19;
+      const distance=committing?14:ai?32-difficulty*1.8:46;
+      const approach=unit({x:p.x-owner.x-direction*9,y:p.y-owner.y});
+      const target={x:owner.x+approach.x*distance+(committing?b.vx*.021:0),y:owner.y+approach.y*distance+(committing?b.vy*.021:0)};
+      const error=dist(p,target);
+      this.drive(p,error>4?delta(p,target):{x:0,y:0},(press||difficulty>=3)&&gap>64&&p.stamina>20,false,delta(p,b));
+      if(committing&&gap<21&&p.cooldown<=0)this.tackle(p,false,false);
       return;
     }
-    const shift=(b.x-MID.x)*(mine?.36:.20);
+    const shift=(b.x-MID.x)*(mine?.55:.36);
     const planX=plan==='Low Block'?-52:plan==='High Press'?54:plan==='Counterattack'?(mine?30:-35):0;
     const spread=plan==='Wing Play'?1.21:1;
-    const x=p.home.x+shift+direction*(mine?35+planX:planX/2+p.chem*3);
-    const target={x:clamp(x,25,FIELD.w-25),y:clamp(MID.y+(p.home.y-MID.y)*spread+(b.y-MID.y)*.18,18,FIELD.h-18)};
-    this.drive(p,dist(p,target)>8 ? delta(p,target):{x:0,y:0},false);
+    const depth=MID.x+(p.home.x-MID.x)*.59+shift+direction*(mine?-108+planX:-275+planX/2+p.chem*3);
+    const x=mine?direction*Math.min(depth*direction,this.attackLine(p.team)-7):depth;
+    const far=mine?58:76,focus=owner??b;
+    const target={x:clamp(x,25,FIELD.w-25),y:clamp(MID.y+(p.home.y-MID.y)*spread+(b.y-MID.y)*.10,18,FIELD.h-18)};
+    const lane=p.home.y<focus.y?-1:1;
+    if(dist(target,focus)<far){
+      target.y=clamp(focus.y+far*lane,18,FIELD.h-18);
+      if(dist(target,focus)<far)target.x=clamp(focus.x-direction*far,25,FIELD.w-25);
+    }
+    const error=dist(p,target),effort=error>6?Math.max(44,error):Infinity;
+    const aim={x:(target.x-p.x)/effort,y:(target.y-p.y)/effort};
+    const room=dist(p,focus);
+    // A moving carrier can enter a lane before its defender reaches the shape target.
+    if(owner&&room<far){
+      const away=unit({x:(p.x-focus.x)*.48,y:(p.y-focus.y)*.66+lane*far*.64});
+      const weight=clamp((far-room)/28,0,.92);
+      aim.x=mix(aim.x,away.x,weight);aim.y=mix(aim.y,away.y,weight);
+    }
+    this.drive(p,aim);
   }
 
   private act(p:Player,action:Action,duration:number) {p.action=action;p.anim=duration;}
@@ -578,9 +623,10 @@ export class Match {
     }
     const long=kind==='cross'||kind==='lowCross'||kind==='lob', through=kind==='through'||kind==='lob'||kind==='dink';
     const range=long?132+power*252:through?135+power*190:88+power*172;
+    const line=this.attackLine(p.team)+5;
     let best: Player | undefined, quality=-Infinity;
     for (const mate of this.players) {
-      if (mate.team!==p.team || mate.id===p.id || mate.out) continue;
+      if (mate.team!==p.team || mate.id===p.id || mate.out || mate.x*sign>line) continue;
       const v=unit(delta(p,mate)), d=dist(p,mate);
       const alignment=v.x*aim.x+v.y*aim.y;
       if(alignment<.55)continue;
@@ -598,7 +644,6 @@ export class Match {
     const wrongFoot=(Math.abs(aim.y)>.35&&((aim.y<0)===(p.card.foot==='R')))?(5-p.card.weakFoot)*.016:0;
     const body=1-Math.max(0,v.x*p.dx+v.y*p.dy);
     const error=(this.random()-.5)*(.17-attr.PAS*.00125+under*.11+body*.08+wrongFoot+(offBalance(p)?.18:0));
-    const line=this.attackLine(p.team)+5;
     const offside=new Set(this.players.filter(teammate=>teammate.team===p.team&&teammate.id!==p.id&&teammate.x*sign>line).map(teammate=>teammate.id));
     this.pass={team:p.team,from:p.id,offside};
     this.shot=undefined;this.stats[p.team].passes++;
@@ -625,11 +670,13 @@ export class Match {
       const a=this.players[i];if(a.out)continue;
       for(let j=i+1;j<this.players.length;j++) {
         const b=this.players[j];if(b.out)continue;
-        const dx=b.x-a.x,dy=b.y-a.y,d2=dx*dx+dy*dy;
-        if(d2>=196 || d2<.001)continue;
-        const d=Math.sqrt(d2), f=(14-d)/d*.46;
+        let dx=b.x-a.x,dy=b.y-a.y;
+        if(Math.abs(dx)+Math.abs(dy)<.001){dx= a.id%2===0?.02:0;dy=dx?0:.02;}
+        const d2=dx*dx+dy*dy;
+        if(d2>=289)continue;
+        const d=Math.sqrt(d2), f=(17-d)/d*.46;
         const collision=(a.vx-b.vx)*dx/d+(a.vy-b.vy)*dy/d;
-        if(a.team!==b.team&&collision>62){
+        if(a.team!==b.team&&d<14&&collision>62){
           if(this.ball.owner===a.id)this.shoulder(a,b,-dx/d,-dy/d,collision);
           else if(this.ball.owner===b.id)this.shoulder(b,a,dx/d,dy/d,collision);
         }

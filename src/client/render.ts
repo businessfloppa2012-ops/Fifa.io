@@ -111,21 +111,24 @@ export class Pitch {
     const {canvas,c}=this,w=canvas.clientWidth,h=canvas.clientHeight;
     if(!w||!h)return;
     this.viewWidth=w;this.viewHeight=h;
-    const targetHeight=v.quality==='High'?384:v.quality==='Medium'?316:244;
-    const ratio=Math.min(1,targetHeight/h,(v.quality==='High'?740:560)/w);
+    const targetHeight=v.quality==='High'?520:v.quality==='Medium'?408:272;
+    const targetWidth=v.quality==='High'?1080:v.quality==='Medium'?850:620;
+    const ratio=Math.min(1,targetHeight/h,targetWidth/w);
     const width=Math.round(w*ratio),height=Math.round(h*ratio);
     if(canvas.width!==width||canvas.height!==height){canvas.width=width;canvas.height=height;c.imageSmoothingEnabled=false;}
     this.cssScale=w/width;
     if(!this.art||this.stadium!==s.config.stadium){this.stadium=s.config.stadium;this.art=scene(this.stadium);}
     const follow=s.players[s.selected[side]],ball=s.ball;
-    const factor:Record<Visuals['camera'],number>={Broadcast:.94,Wide:.79,Tactical:.85,'Classic Retro':1,Close:1.23,Touchline:1.12,'Full Pitch':1};
-    const fit=Math.min(width/680,height/800),full=v.camera==='Full Pitch'&&!replay;
+    const factor:Record<Visuals['camera'],number>={Broadcast:1,Wide:.71,Tactical:.8,'Classic Retro':.93,Close:1.23,Touchline:1.12,'Full Pitch':1};
+    const fit=Math.min(width/660,height/660),full=v.camera==='Full Pitch'&&!replay;
     const scale=(full?Math.min(width/(FIELD.w+100),height/(FIELD.h+112)):
-      (fit*(width>height*1.24?1.41:1.74))*factor[v.camera])*(v.zoom/100)*(replay?1.14:1);
+      (fit*(width>height*1.24?1.64:1.74))*factor[v.camera])*(v.zoom/100)*(replay?1.14:1);
     this.scale=scale;
     this.depthScale=scale*(width>height*1.24?.73:.86);
     this.centerX=width/2;this.centerY=height*.54;
-    const x=ball.x*.78+(follow?.x??ball.x)*.22,y=ball.y*.75+(follow?.y??ball.y)*.25;
+    const followX=follow?.x??ball.x,followY=follow?.y??ball.y;
+    const x=followX+clamp((ball.x-followX)*.58,-width*.34/scale,width*.34/scale);
+    const y=followY+clamp((ball.y-followY)*.55,-height*.31/this.depthScale,height*.31/this.depthScale);
     const ease=v.motion?1-Math.exp(-5.5*Math.min(.16,Math.max(.01,(now-this.clock)/1000))):1;
     this.clock=now;
     const swingX=Math.max(0,FIELD.w/2+65-width/(2*scale)),swingY=Math.max(0,FIELD.h/2+38-height/(2*this.depthScale));
@@ -139,7 +142,8 @@ export class Pitch {
     this.lastTick=s.tick;
     if(aim&&ball.owner===s.selected[side]&&s.power[side]>0&&follow)this.guide(s,side,aim,follow);
     const ordered=s.players.filter(p=>!p.out).sort((a,b)=>a.y-b.y);
-    this.spriteSize=Math.round(clamp(17*scale/.46,v.touchDevice?17:14,30)*v.playerSize/100);
+    const nominal=clamp(33*scale*this.cssScale,v.touchDevice?25:29,v.touchDevice?37:42);
+    this.spriteSize=Math.round(nominal*v.playerSize/(100*this.cssScale));
     const colors=[this.kit(s,0,v,kits?.[0]),this.kit(s,1,v,kits?.[1])];
     const featured=s.config.practicePlayer&&!v.contrast?byId.get(s.config.practicePlayer):undefined;
     const useNational=s.config.practicePalette!=='club';
@@ -165,7 +169,10 @@ export class Pitch {
       if(!this.footballers.draw(c,card,kit,dir,x,y,size,pose,frame,ball.owner===p.id,Boolean(individual&&useNational),p.action==='parry'))
         this.atlas.draw(c,x,y,size,card?.look??0,kit,dir,pose,frame,featuredByCard.get(p.card),p.role==='GK',card?.foot,card?.number);
       if(selected){
-        const top=y-Math.round(size*.83)-4;
+        const ring=Math.max(5,Math.round(size*.23));
+        fill(c,PALETTE.ink,x-ring-1,y+1,ring*2+3,4);
+        fill(c,'#ffd978',x-ring,y+2,ring*2+1,2);
+        const top=y-Math.round(size*.97)-4;
         fill(c,PALETTE.ink,x-4,top-1,9,4);fill(c,'#ffd978',x-3,top,7,2);fill(c,'#fff3c4',x-1,top+2,3,1);
       }
     }
@@ -204,7 +211,7 @@ export class Pitch {
   locate(p:Player){
     const x=this.x(p.x)*this.cssScale,y=this.y(p.y)*this.cssScale;
     if(x<38||x>this.viewWidth-38||y<47||y>this.viewHeight-22)return;
-    return {x,y,head:y-this.spriteSize*.75*this.cssScale};
+    return {x,y,head:y-this.spriteSize*.97*this.cssScale};
   }
 }
 export function drawRadar(radar:HTMLCanvasElement,s:Snapshot,contrast=false){

@@ -67,7 +67,9 @@ def national_kit(body, name):
     return im
 
 
-def pack(source, names, extra=False):
+def pack(source, names, variant="actions"):
+    walking = variant == "walk"
+    columns = 6 if walking else 4
     im = Image.open(source).convert("RGBA")
     alpha = im.getchannel("A").point(lambda v: 255 if v >= 192 else 0)
     # Clear the barely visible halo while retaining the real foreground.
@@ -76,24 +78,23 @@ def pack(source, names, extra=False):
     for row, name in enumerate(names):
         top, bottom = ys[row:row + 2]
         mask = alpha.crop((0, top, im.width, bottom))
-        xs = [0, *(gutter(mask, im.width * i // 4, 85, False) for i in (1, 2, 3)), im.width]
+        xs = [0, *(gutter(mask, im.width * i // columns, im.width // columns // 5 if walking else 85, False) for i in range(1, columns)), im.width]
         poses = []
         for left, right in zip(xs, xs[1:]):
             pose = im.crop((left, top, right, bottom))
             bbox = pose.getbbox()
-            if bbox is None or bbox[2] - bbox[0] < 72 or bbox[3] - bbox[1] < 65:
+            if bbox is None or bbox[2] - bbox[0] < (40 if walking else 72) or bbox[3] - bbox[1] < 65:
                 raise ValueError(f"{source.name}: incomplete pose for {name}")
             poses.append(pose.crop(bbox))
         body = poses[0]
         atlas = Image.new("RGBA", (CELL * len(poses), CELL))
         for index, pose in enumerate(poses):
-            elevation = 4 if extra and index==3 else 0
+            elevation = 4 if variant == "directions" and index == 3 else 0
             small = fitted(pose, 62, 56-elevation, 55 / body.height)
             atlas.alpha_composite(small, (index * CELL + (CELL - small.width) // 2, 60 - small.height-elevation))
-        suffix = "directions" if extra else "actions"
-        save(atlas, OUTPUT / f"{name}-{suffix}.png")
-        if extra:
-            print(name+" extras", [pose.size for pose in poses])
+        save(atlas, OUTPUT / f"{name}-{variant}.png")
+        if variant != "actions":
+            print(name, variant, [pose.size for pose in poses])
             continue
         team_body = national_kit(body, name)
         crop = team_body.crop((0, 0, body.width, int(body.height * 0.51)))
@@ -103,11 +104,18 @@ def pack(source, names, extra=False):
 
 
 if __name__ == "__main__":
+    import argparse
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--walk", action="store_true", help="Only pack the new walk atlases")
+    args = parser.parse_args()
     OUTPUT.mkdir(parents=True, exist_ok=True)
     for group, names in NAMES.items():
-        source = SOURCE / f"{group}.png"
-        if source.is_file():
-            pack(source, names)
-        directions = SOURCE / f"{group}-directions.png"
-        if directions.is_file():
-            pack(directions, names, extra=True)
+        if not args.walk:
+            for variant, suffix in (("actions", ""), ("directions", "-directions")):
+                source = SOURCE / f"{group}{suffix}.png"
+                if source.is_file():
+                    pack(source, names, variant)
+        walking = SOURCE / f"{group}-walk.png"
+        if walking.is_file():
+            pack(walking, names, "walk")

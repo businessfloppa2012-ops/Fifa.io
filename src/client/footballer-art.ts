@@ -6,7 +6,7 @@ import {affiliation,realClubs} from '../shared/real-clubs.ts';
 const cell=64;
 const root='/art/footballers/v1/';
 export const footballerArt=(slug:string)=>({
-  body:root+slug+'-body.png',portrait:root+slug+'-portrait.png',actions:root+slug+'-actions.png',directions:root+slug+'-directions.png',
+  body:root+slug+'-body.png',portrait:root+slug+'-portrait.png',actions:root+slug+'-actions.png',directions:root+slug+'-directions.png',walk:root+slug+'-walk.png',
 });
 export const nationalKit=(slug:string):Kit|undefined=>{
   const colors=national[slug as keyof typeof national];
@@ -30,19 +30,19 @@ export class FootballerSprites {
   private images=new Map<string,HTMLImageElement>();
   private colored=new Map<string,HTMLCanvasElement>();
 
-  private atlas(url:string,kit:Kit,striped:boolean,directional:boolean){
+  private atlas(url:string,kit:Kit,striped:boolean,columns=4,recolorShorts=false){
     let image=this.images.get(url);
     if(!image){
       image=new Image();image.decoding='async';image.src=url;
       this.images.set(url,image);
     }
-    if(!image.complete||image.naturalWidth!==cell*4||image.naturalHeight!==cell)return undefined;
+    if(!image.complete||image.naturalWidth!==cell*columns||image.naturalHeight!==cell)return undefined;
     const key=[url,kit.main,kit.shade,kit.shorts,striped].join('/');
     const cached=this.colored.get(key);
     if(cached)return cached;
 
     const canvas=document.createElement('canvas');
-    canvas.width=cell*4;canvas.height=cell;
+    canvas.width=cell*columns;canvas.height=cell;
     const context=canvas.getContext('2d')!;
     context.drawImage(image,0,0);
     const pixels=context.getImageData(0,0,canvas.width,canvas.height),data=pixels.data;
@@ -55,7 +55,7 @@ export class FootballerSprites {
         const light=Math.min(1,Math.max(0,(Math.max(g,b)-42)/145));
         const palette=striped&&row>16&&row<38&&Math.floor(col/4)%2===0?white:main;
         for(let k=0;k<3;k++)data[i+k]=Math.round(shadow[k]+(palette[k]-shadow[k])*light);
-      }else if(!directional&&row>34&&row<52&&b>33&&b<125&&b>g*1.25&&g>=r*.77){
+      }else if(recolorShorts&&row>34&&row<52&&b>33&&b<125&&b>g*1.25&&g>=r*.77){
         const light=Math.min(1.25,Math.max(.37,b/77));
         for(let k=0;k<3;k++)data[i+k]=Math.min(255,Math.round(shorts[k]*light));
       }
@@ -70,29 +70,35 @@ export class FootballerSprites {
     const slug=card?.art;
     if(!slug)return false;
     const art=footballerArt(slug),striped=nationalColors&&slug==='messi';
-    const base=this.atlas(art.actions,kit,striped,false);
-    const extra=this.atlas(art.directions,kit,striped,true);
+    const base=this.atlas(art.actions,kit,striped,4,true);
+    const extra=this.atlas(art.directions,kit,striped);
     if(!base)return false;
     const longAction=pose==='slide'||pose==='dive';
-    const running=pose==='run'||pose==='sprint';
+    const moving=pose==='walk'||pose==='run'||pose==='sprint';
+    const vertical=facing==='up'||facing==='down';
+    const gait=moving?this.atlas(art.walk,kit,striped,6,true):undefined;
     const strike=pose==='pass'||pose==='shot'||pose==='volley'||pose==='bicycle'||pose==='tackle';
     const neutral=pose==='idle'||pose==='ready'||pose==='catch'||pose==='celebrate';
-    let slice=longAction?(frame===0?2:3):running?(dribbling?2:frame%2===0?1:2):strike?2:neutral?0:dribbling?2:1;
+    let slice=longAction?(frame===0?2:3):moving?(frame%2===0?1:2):strike?2:neutral?0:dribbling?2:1;
     let source=base;
     if(extra){
       if((pose==='celebrate'||highSave)&&frame>0){source=extra;slice=3;}
       else if((strike&&frame>0)||pose==='catch'){source=extra;slice=2;}
-      else if((neutral||running||pose==='jockey')&&(facing==='up'||facing==='down')){
+      else if((neutral||moving||pose==='jockey')&&vertical){
         source=extra;slice=facing==='down'?0:1;
       }
     }
+    if(gait&&(pose==='walk'||vertical)){
+      source=gait;slice=(facing==='up'?4:facing==='down'?2:0)+(vertical&&pose!=='walk'?Math.floor(frame/2):frame)%2;
+    }
+    if(!vertical&&moving&&dribbling&&pose!=='walk')slice=frame<2?2:1;
     const sprite=Math.round(size*1.18),pivot=Math.round(sprite/2),foot=Math.round(sprite*60/64);
     const move=moves[pose],progress=frame>0&&frame<4?Math.sin(frame*Math.PI/4):0;
     const sign=facing==='left'?-1:1;
     c.save();
     c.translate(x,y);
     if(sign<0)c.scale(-1,1);
-    if(running&&(dribbling||source===extra))c.translate(frame%2===0?0:1,frame%2===0?0:-1);
+    if(moving&&(dribbling||source===extra))c.translate(frame%2===0?0:1,frame%2===0?0:-1);
     if(move){
       c.translate(Math.round(sprite*progress*move[0]),-Math.round(sprite*progress*move[1]));
       c.rotate(progress*move[2]);

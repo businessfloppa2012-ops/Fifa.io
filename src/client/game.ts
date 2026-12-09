@@ -14,9 +14,10 @@ import type {Sound} from './audio.ts';
 import {MatchTrainer,trainerMarkup} from './trainer.ts';
 import type {MeterPosition,TrainerMode} from './trainer.ts';
 
+export const playerLabelModes=['Nearby','Controlled','Off'] as const;
 export interface Settings extends Omit<Visuals,'quality'|'touchDevice'> {volume:number;music:boolean;aimGuide:boolean;touch:number;opacity:number;sensitivity:number;fps:number;assist:boolean;
   keys:Bindings;quality:Visuals['quality']|'Auto';mobileQuality:Settings['quality'];mobileFps:number;
-  trainer:TrainerMode;meter:MeterPosition;controlVersion?:number;touchSkills:TouchSkills;mirrorTouch:boolean;swapPadKick:boolean;}
+  playerLabels:typeof playerLabelModes[number];trainer:TrainerMode;meter:MeterPosition;controlVersion?:number;touchSkills:TouchSkills;mirrorTouch:boolean;swapPadKick:boolean;}
 type Online={side:Side|null;send:(c:Input)=>void;leave:()=>void;label:string};
 export type LocalPresentation={kits?:[boolean,boolean];side?:Side;season?:{title:string;fitness:number;save:(score:[number,number])=>string};
   clubResult?:(state:Snapshot,active:number)=>string};
@@ -30,6 +31,7 @@ export class MatchScreen {
   private sheets?:[Sheet,Sheet];
   private scorer:HTMLElement;
   private playerName:HTMLElement;
+  private nearbyNames:HTMLElement[];
   private scorerUntil=0;
   private lastGoal?:Snapshot[];
   private sound:Sound;
@@ -94,7 +96,9 @@ export class MatchScreen {
       <div class="match-score" data-score></div>
       <div class="match-notice" data-notice aria-live="polite"></div>
       <aside class="match-scorer" data-scorer hidden aria-live="polite"></aside>
-      <span class="player-nameplate" data-player-name aria-hidden="true" hidden></span>
+      <span class="player-nameplate selected" data-player-name aria-hidden="true" hidden></span>
+      <span class="player-nameplate nearby" data-nearby-name aria-hidden="true" hidden></span>
+      <span class="player-nameplate nearby" data-nearby-name aria-hidden="true" hidden></span>
       ${trainerMarkup}
       <button class="replay-skip btn glass" data-game="skip-replay" hidden>Skip replay</button>
       <div class="touch-controls" ${online?.side===null?'hidden':''}><div class="joystick" aria-label="Virtual movement joystick"><span></span></div>
@@ -109,6 +113,7 @@ export class MatchScreen {
     this.pitch=new Pitch(surface,this.screen.querySelector('.radar')!);
     this.scorer=this.screen.querySelector('[data-scorer]')!;
     this.playerName=this.screen.querySelector('[data-player-name]')!;
+    this.nearbyNames=Array.from(this.screen.querySelectorAll('[data-nearby-name]'));
     this.trainer=new MatchTrainer(this.screen);
     this.controls=new Controls(settings.keys,this.screen,surface,()=>this.toggle(),{
       active:()=>!this.paused&&!this.result&&!this.replay&&!this.disconnected&&this.online?.side!==null&&!document.hidden,
@@ -274,16 +279,36 @@ export class MatchScreen {
     const obscured=this.paused||Boolean(this.replay)||this.result||this.online?.side===null;
     const card=player?(byId.get(player.card)??featuredCards.get(player.card)):undefined;
     const meterAbove=(this.settings.meter==='Above player'||this.settings.meter==='Both')&&s.power[this.side]>0;
-    this.playerName.hidden=!anchor||!card||obscured||meterAbove||this.settings.trainer==='Off';
+    this.playerName.hidden=!anchor||!card||obscured||this.settings.playerLabels==='Off';
     if(anchor&&card&&!this.playerName.hidden){
-      const label=`${card.number} ${card.name.split(' ').at(-1)}`;
-      if(this.playerName.textContent!==label)this.playerName.textContent=label;
-      this.playerName.style.transform=`translate(${Math.round(anchor.x)}px,${Math.round(anchor.head-15)}px) translate(-50%,-100%)`;
+      this.placeName(this.playerName,`${card.number} ${card.name.split(' ').at(-1)}`,anchor.x,anchor.head-(meterAbove?29:10));
     }
+    let nameCount=0;
+    if(anchor&&player&&!obscured&&this.settings.playerLabels==='Nearby'){
+      const carrier=view.ball.owner;
+      const candidates=view.players.filter(p=>!p.out&&p.id!==player.id&&(p.team===this.side||p.id===carrier))
+        .map(p=>({p,distance:Math.hypot(p.x-player.x,p.y-player.y)}))
+        .filter(({p,distance})=>p.id===carrier||distance<180)
+        .sort((a,b)=>Number(b.p.id===carrier)-Number(a.p.id===carrier)||a.distance-b.distance);
+      const placed=[anchor];
+      for(const {p} of candidates){
+        const point=this.pitch.locate(p),other=byId.get(p.card)??featuredCards.get(p.card);
+        if(!point||!other||placed.some(mark=>Math.abs(mark.x-point.x)<98&&Math.abs(mark.head-point.head)<28))continue;
+        this.placeName(this.nearbyNames[nameCount++],other.name.split(' ').at(-1)!,point.x,point.head-7);
+        placed.push(point);
+        if(nameCount===this.nearbyNames.length)break;
+      }
+    }
+    for(let i=nameCount;i<this.nearbyNames.length;i++)this.nearbyNames[i].hidden=true;
     this.trainer.update(s,this.side,this.settings.trainer??'Beginner',this.settings.meter??'HUD',this.settings.keys,this.visuals.touchDevice,
       anchor,obscured,
       this.online?.label!=='Ranked Rivals',drill&&drill.id!=='free'?{name:drill.name,tip:drill.tip,success:s.events.some(e=>e.type===drill.success&&e.team===0)}:undefined);
   };
+  private placeName(element:HTMLElement,label:string,x:number,y:number){
+    element.hidden=false;
+    if(element.textContent!==label)element.textContent=label;
+    element.style.transform=`translate(${Math.round(x)}px,${Math.round(y)}px) translate(-50%,-100%)`;
+  }
   private finishReplay(){
     this.replay=undefined;
     this.screen.querySelector<HTMLButtonElement>('[data-game="skip-replay"]')!.hidden=true;
@@ -338,7 +363,8 @@ export class MatchScreen {
     const footerPower=!this.settings.meter||this.settings.meter==='HUD'||this.settings.meter==='Both';
     const athlete=this.screen.querySelector('[data-athlete]')!;
     if(card&&player&&this.athleteHud!==card.id){
-      athlete.innerHTML=`<b>${card.number}</b><div><strong title="${esc(card.name)}">${esc(card.name)}</strong><div class="meter"><span></span></div>${footerPower?'<div class="meter power"><span></span></div>':''}</div>`;
+      const portrait=showcase[card.id]?.portrait;
+      athlete.innerHTML=`<div class="athlete-identity">${portrait?`<img src="${esc(portrait)}" alt="">`:''}<b>${card.number}</b></div><div><strong title="${esc(card.name)}">${esc(card.name)}</strong><div class="meter"><span></span></div>${footerPower?'<div class="meter power"><span></span></div>':''}</div>`;
       this.athleteHud=card.id;
     }
     const stamina=athlete.querySelector<HTMLElement>('.meter:not(.power) span');

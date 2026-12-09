@@ -297,10 +297,16 @@ kbd {color:var(--lime);background:#303249;border:1px solid #4a4d6b;border-radius
 .match-notice.visible {opacity:1;transform:translate(-50%,0)}
 .match-footer {border-top:1px solid #35344f;border-bottom:0;justify-content:space-between;min-height:70px}
 .athlete-hud {display:flex;gap:6px;align-items:center;min-width:0;width:32%}
-.athlete-hud>b {background:#253145;color:var(--lime);font:850 25px var(--title);padding:3px 8px;border-radius:5px}
-.athlete-hud>div {display:grid;gap:4px;width:min(100%,155px)}
+.athlete-hud>.athlete-identity{position:relative;display:grid;place-items:center;flex:0 0 43px;height:42px;background:#253145;border:1px solid #43516c;border-radius:5px}
+.athlete-identity img{width:100%;height:100%;object-fit:contain;image-rendering:pixelated}
+.athlete-identity b{color:var(--lime);font:850 20px var(--title)}
+.athlete-identity img+b{position:absolute;bottom:0;right:0;background:#121b29;border-radius:3px 0 3px 0;padding:1px 3px;font-size:12px}
+.athlete-hud>div:last-child {display:grid;gap:4px;width:min(100%,155px);min-width:0}
 .athlete-hud strong {font-size:12px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-.player-nameplate{position:absolute;z-index:2;top:0;left:0;max-width:132px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:3px 6px;border-radius:4px;background:#101b22e8;color:#f5faef;font-size:11px;font-weight:750;line-height:1;pointer-events:none}
+.player-nameplate{position:absolute;z-index:2;top:0;left:0;max-width:132px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:3px 6px;border-radius:4px;background:#101b22e8;color:#f5faef;font-size:12px;font-weight:750;line-height:1;pointer-events:none}
+.player-nameplate.selected{z-index:3;border:1px solid #f2ce71;color:#fff3c4}
+.player-nameplate.nearby{font-size:11px;padding:2px 4px;background:#101b22d6}
+@media(max-height:500px){.athlete-hud>.athlete-identity{height:32px;flex-basis:34px}}
 .featured-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,245px),1fr));gap:10px}
 .featured-option{display:grid;grid-template-columns:31px 1fr auto;align-items:center;gap:10px;min-height:91px;text-align:left}
 .featured-option .featured-number{font:800 26px var(--title);color:var(--lime)}

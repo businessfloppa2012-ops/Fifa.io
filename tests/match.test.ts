@@ -25,6 +25,27 @@ test('kickoff controls a dribbler and sprint consumes stamina', () => {
   assert.ok(p.stamina<100);
   assert.equal(game.ball.owner,p.id);
 });
+test('kickoff keeps both teams on their own side before play starts',()=>{
+  const game=new Match();
+  const check=()=>assert.ok(game.players.every(p=>p.team?p.x>FIELD.w/2:p.x<FIELD.w/2));
+  check();
+  while(game.phase==='Kickoff')game.step();
+  check();
+  const carrier=game.players[game.ball.owner];
+  assert.equal(carrier.team,0);
+  assert.ok(game.players.filter(p=>p.team===1).every(p=>Math.hypot(p.x-carrier.x,p.y-carrier.y)>100));
+});
+test('off-ball defenders keep their shape when the ball carrier slows at midfield',()=>{
+  const game=new Match({seconds:30,difficulty:3});
+  while(game.phase==='Kickoff')game.step();
+  const carrier=game.players[game.ball.owner];
+  for(let i=0;i<150&&game.ball.owner===carrier.id;i++){
+    game.step([{...blank(),x:1,bits:buttons.close},blank()]);
+    const near=game.players.filter(p=>p.team===1&&Math.hypot(p.x-carrier.x,p.y-carrier.y)<55);
+    assert.ok(near.length<=1,`${near.length} defenders in the carrier's lane at tick ${game.tick}`);
+  }
+  assert.ok(carrier.x>FIELD.w/2+25);
+});
 test('manual selection persists while a teammate has possession and movement stops after release', () => {
   const game=new Match({practice:true});
   const owner=game.ball.owner;
@@ -212,6 +233,23 @@ test('a manual pass can still put a receiver offside',()=>{
   for(let tick=0;tick<100&&game.phase==='In play';tick++){setup();game.step([blank(),blank()]);}
   assert.equal(game.phase,'Offside');
   assert.equal(game.stats[0].complete,0);
+});
+test('assisted passing selects the onside option ahead of an offside runner',()=>{
+  const game=new Match({practice:true,classic:true,passing:'Assisted'});
+  const passer=game.players[game.selected[0]],offside=game.players[10],onside=game.players[8];
+  const defenders=[game.players[12],game.players[13]];
+  for(const p of game.players)if(![passer,offside,onside,...defenders].includes(p))p.out=true;
+  Object.assign(passer,{x:640,y:340,dx:1,dy:0});
+  Object.assign(game.ball,{x:650,y:340,owner:passer.id,last:passer.id});
+  const resetPositions=()=>{
+    Object.assign(offside,{x:799,y:340,vx:0,vy:0});
+    Object.assign(onside,{x:750,y:362,vx:0,vy:0});
+    for(let i=0;i<2;i++)Object.assign(defenders[i],{x:768+12*i,y:80+i*24,vx:0,vy:0});
+  };
+  for(let i=0;i<15;i++){resetPositions();game.step([{...blank(),bits:buttons.pass},blank()]);}
+  resetPositions();game.step([blank(),blank()]);
+  assert.equal(game.selected[0],onside.id);
+  assert.equal(game.stats[0].passes,1);
 });
 test('faster footballers cover more ground under the same sprint input',()=>{
   const run=(rating:number)=>{
