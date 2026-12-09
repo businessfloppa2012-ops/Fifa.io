@@ -1,4 +1,5 @@
 """Pack the transparent generated footballer sheets into game-sized PNGs."""
+import json
 from pathlib import Path
 from PIL import Image
 
@@ -17,32 +18,7 @@ SOURCE = ROOT / "art-source" / "real-footballer-atlases"
 OUTPUT = ROOT / "public" / "art" / "footballers" / "v1"
 PIXEL = Image.Resampling.NEAREST
 CELL = 64
-NATIONAL = {
-    "ronaldo": ("de2438", "751e31", "164e39"),
-    "messi": ("78c9f0", "357bb9", "26354d"),
-    "mbappe": ("294da8", "172451", "ebebed"),
-    "haaland": ("e23149", "79253b", "243752"),
-    "salah": ("e13947", "792332", "242738"),
-    "kelly": ("f5f3ec", "9c9bb2", "242d58"),
-    "putellas": ("dc2d42", "822232", "252a52"),
-    "bellingham": ("f5f3ec", "9c9bb2", "242d58"),
-    "bonmati": ("dc2d42", "822232", "252a52"),
-    "alisson": ("60c76b", "236653", "1f3a36"),
-    "donnarumma": ("e4ba4c", "846226", "253047"),
-    "earps": ("ad82df", "5e3977", "33224a"),
-    "van-dijk": ("ff821a", "a93b21", "753623"),
-    "saliba": ("294da8", "172451", "ebebed"),
-    "dias": ("de2438", "751e31", "164e39"),
-    "rudiger": ("f4f0e5", "8b8b9c", "292b39"),
-    "bronze": ("f5f3ec", "9c9bb2", "242d58"),
-    "hakimi": ("dc3849", "812c40", "227046"),
-    "theo": ("294da8", "172451", "ebebed"),
-    "batlle": ("dc2d42", "822232", "252a52"),
-    "rodri": ("dc2d42", "822232", "252a52"),
-    "de-bruyne": ("df3346", "84253b", "2c2b3e"),
-    "musiala": ("f4f0e5", "8b8b9c", "292b39"),
-    "kerr": ("f4c540", "b67721", "204a3a"),
-}
+NATIONAL = json.loads((ROOT / 'src' / 'shared' / 'footballer-kits.json').read_text())
 
 
 def gutter(alpha, target, radius, horizontal):
@@ -91,7 +67,7 @@ def national_kit(body, name):
     return im
 
 
-def pack(source, names):
+def pack(source, names, extra=False):
     im = Image.open(source).convert("RGBA")
     alpha = im.getchannel("A").point(lambda v: 255 if v >= 192 else 0)
     # Clear the barely visible halo while retaining the real foreground.
@@ -111,9 +87,14 @@ def pack(source, names):
         body = poses[0]
         atlas = Image.new("RGBA", (CELL * len(poses), CELL))
         for index, pose in enumerate(poses):
-            small = fitted(pose, 62, 56, 55 / body.height)
-            atlas.alpha_composite(small, (index * CELL + (CELL - small.width) // 2, 60 - small.height))
-        save(atlas, OUTPUT / f"{name}-actions.png")
+            elevation = 4 if extra and index==3 else 0
+            small = fitted(pose, 62, 56-elevation, 55 / body.height)
+            atlas.alpha_composite(small, (index * CELL + (CELL - small.width) // 2, 60 - small.height-elevation))
+        suffix = "directions" if extra else "actions"
+        save(atlas, OUTPUT / f"{name}-{suffix}.png")
+        if extra:
+            print(name+" extras", [pose.size for pose in poses])
+            continue
         team_body = national_kit(body, name)
         crop = team_body.crop((0, 0, body.width, int(body.height * 0.51)))
         save(fitted(team_body, 150, 220, 1), OUTPUT / f"{name}-body.png")
@@ -127,3 +108,6 @@ if __name__ == "__main__":
         source = SOURCE / f"{group}.png"
         if source.is_file():
             pack(source, names)
+        directions = SOURCE / f"{group}-directions.png"
+        if directions.is_file():
+            pack(directions, names, extra=True)

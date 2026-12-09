@@ -318,6 +318,17 @@ test('Ronaldo and Messi use different player art and sliding uses a generated fr
   await expect(page.getByRole('button',{name:/Cristiano Ronaldo/}).locator('img')).toHaveAttribute('src',/ronaldo-body\.png$/);
   await expect(page.getByRole('button',{name:/Lionel Messi/}).locator('img')).toHaveAttribute('src',/messi-body\.png$/);
   await page.getByRole('button',{name:/Cristiano Ronaldo/}).click();
+  await expect(page.getByText('Al Nassr',{exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'Preview animations'}).click();
+  const inspector=page.getByRole('dialog');
+  await expect(inspector.getByRole('heading',{name:/Ronaldo.*Animations/})).toBeVisible();
+  await inspector.getByLabel('Direction',{exact:true}).selectOption('up');
+  await inspector.getByLabel('Kit colors',{exact:true}).selectOption('club');
+  await inspector.getByRole('button',{name:'Next frame'}).click();
+  await expect(inspector.getByRole('button',{name:'Play',exact:true})).toBeVisible();
+  await expect(inspector.locator('[data-sprite-meta]')).toContainText(' of ');
+  await inspector.getByRole('button',{name:'Close dialog'}).click();
+  await page.getByRole('button',{name:/Cristiano Ronaldo/}).click();
   await page.getByRole('button',{name:'Train with Ronaldo'}).click();
   await expect(page.locator('[data-player-name]')).toHaveText('7 Ronaldo');
   const drawn=()=>page.evaluate(()=>(window as unknown as {footballerFrames:number[]}).footballerFrames);

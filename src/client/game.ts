@@ -5,6 +5,7 @@ import type {Drill} from '../shared/drills.ts';
 import {byId} from '../shared/roster.ts';
 import {featuredCards} from '../shared/featured.ts';
 import {Pitch} from './render.ts';
+import {showcase} from './appearance.ts';
 import type {Visuals} from './render.ts';
 import {bindingLabel,Controls} from './input.ts';
 import type {Bindings,TouchSkills} from './input.ts';
@@ -238,7 +239,9 @@ export class MatchScreen {
         if(ev.type==='Goal'){
           this.scorerUntil=now+4650;
           const clock=Math.min(90,1+Math.floor(s.clock/60));
-          this.scorer.innerHTML=`<span>${ev.ownGoal?'OWN GOAL':'GOAL'} · ${clock}′</span><strong>${esc(ev.player??getClub(s.config,ev.team).name)}</strong><small>${esc([ev.position,ev.number?'No. '+ev.number:'',ev.assist?'Assist: '+ev.assist:''].filter(Boolean).join(' · '))}</small>`;
+          const portrait=ev.card&&showcase[ev.card]?.portrait;
+          this.scorer.classList.toggle('has-portrait',Boolean(portrait));
+          this.scorer.innerHTML=`${portrait?`<img src="${portrait}" alt="">`:''}<span>${ev.ownGoal?'OWN GOAL':'GOAL'} · ${clock}′</span><strong>${esc(ev.player??getClub(s.config,ev.team).name)}</strong><small>${esc([ev.position,ev.number?'No. '+ev.number:'',ev.assist?'Assist: '+ev.assist:''].filter(Boolean).join(' · '))}</small>`;
         }
         if(ev.detail&&this.settings.trainer!=='Off'){this.recent=ev.detail;this.toastUntil=now+1350;}
         else if(!['Shot','Finesse shot','Aerial shot','Save','Goal'].includes(ev.type)){

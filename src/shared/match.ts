@@ -24,7 +24,7 @@ type Action = 'run' | 'kick' | 'shot' | 'slide' | 'dive' | 'skill' | 'celebrate'
   'roll' | 'rainbow' | 'heel' | 'volley' | 'header' | 'bicycle' | 'catch' | 'parry' | 'tackle' |
   'roulette' | 'elastico' | 'dragBack' | 'fakeShot' | 'croqueta' | 'sombrero';
 type Vec = {x:number;y:number};
-export interface Config {seconds:number;difficulty:number;classic:boolean;practice:boolean;local:boolean;teams:[number,number];weather:'Clear'|'Rain'|'Snow';stadium:'Night Park'|'Sunset Bowl'; offside:boolean; fouls:boolean; assist:boolean; passing?:PassingAssist; shooting?:PassingAssist; gameplay:Gameplay;practicePlayer?:string;}
+export interface Config {seconds:number;difficulty:number;classic:boolean;practice:boolean;local:boolean;teams:[number,number];weather:'Clear'|'Rain'|'Snow';stadium:'Night Park'|'Sunset Bowl'; offside:boolean; fouls:boolean; assist:boolean; passing?:PassingAssist; shooting?:PassingAssist; gameplay:Gameplay;practicePlayer?:string;practicePalette?:'club'|'national';}
 export const defaultConfig: Config = {seconds:360,difficulty:1,classic:true,practice:false,local:false,teams:[0,1],weather:'Clear',stadium:'Night Park',offside:true,fouls:true,assist:true,gameplay:'Authentic'};
 export interface Sheet {formation:Formation;tactic:Tactic;ids:string[];development?:Record<string,Development>;}
 export const defaultSheet: Sheet = {formation:'4-3-3',tactic:'Balanced',ids:starter};

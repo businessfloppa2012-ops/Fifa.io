@@ -3,7 +3,7 @@ import type {Input,Snapshot,Side} from '../shared/match.ts';
 import {byId} from '../shared/roster.ts';
 import {featuredByCard,featuredCards} from '../shared/featured.ts';
 import {clips,facing,poseFor,SpriteAtlas} from './sprites.ts';
-import {FootballerSprites} from './footballer-art.ts';
+import {FootballerSprites,clubKit,nationalKit} from './footballer-art.ts';
 import type {Kit,Pose} from './sprites.ts';
 export {portrait} from './sprites.ts';
 
@@ -141,6 +141,11 @@ export class Pitch {
     const ordered=s.players.filter(p=>!p.out).sort((a,b)=>a.y-b.y);
     this.spriteSize=Math.round(clamp(17*scale/.46,v.touchDevice?17:14,30)*v.playerSize/100);
     const colors=[this.kit(s,0,v,kits?.[0]),this.kit(s,1,v,kits?.[1])];
+    const featured=s.config.practicePlayer&&!v.contrast?byId.get(s.config.practicePlayer):undefined;
+    const useNational=s.config.practicePalette!=='club';
+    const featuredKit=featured?.art?(useNational?nationalKit(featured.art):clubKit(featured.art)):undefined;
+    if(featuredKit&&[1,3,5].reduce((sum,i)=>sum+Math.abs(parseInt(featuredKit.main.slice(i,i+2),16)-
+      parseInt(colors[1].main.slice(i,i+2),16)),0)<205)colors[1]={main:'#f8eed7',shade:'#838dac',shorts:'#242e52'};
     for(const p of ordered){
       const x=this.x(p.x),y=this.y(p.y),size=this.spriteSize;
       if(x<-size||x>width+size||y<-size||y>height+size)continue;
@@ -155,9 +160,9 @@ export class Pitch {
       const contact=pose==='rainbow'||pose==='heel'||pose==='sombrero'?0:clip.contact??0;
       const frame=charged?0:v.motion?(clip.loop?time%clip.frames.length:Math.min(time+contact,clip.frames.length-1)):Math.min(clip.contact??0,clip.frames.length-1);
       fill(c,selected?'#ffd978':'#143d40aa',x-4,y+1,9,2);
-      const kit=p.role==='GK'?this.keeperKits[p.team]:colors[p.team],dir=facing(p.dx,p.dy);
-      const imageDirection=dir==='left'||p.dx<-.12?'left':'right';
-      if(!this.footballers.draw(c,card,kit,imageDirection,x,y,size,pose,frame,ball.owner===p.id))
+      const individual=featured&&card?.id===featured.id?featuredKit:undefined;
+      const kit=individual??(p.role==='GK'?this.keeperKits[p.team]:colors[p.team]),dir=facing(p.dx,p.dy);
+      if(!this.footballers.draw(c,card,kit,dir,x,y,size,pose,frame,ball.owner===p.id,Boolean(individual&&useNational),p.action==='parry'))
         this.atlas.draw(c,x,y,size,card?.look??0,kit,dir,pose,frame,featuredByCard.get(p.card),p.role==='GK',card?.foot,card?.number);
       if(selected){
         const top=y-Math.round(size*.83)-4;

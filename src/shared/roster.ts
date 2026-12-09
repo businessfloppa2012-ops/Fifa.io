@@ -7,6 +7,7 @@ export type Attribute = 'PAC' | 'SHO' | 'PAS' | 'DRI' | 'DEF' | 'PHY';
 export interface Card {
   id: string; playerId: string; name: string; country: string; club: string; league: string;
   nationTeam?: string; internationalNumber?: number; dateOfBirth?: string; height?: number;
+  clubNumber?:number;clubSource?:string;
   position: Position; secondary: Position[]; number: number; foot: 'L' | 'R'; weakFoot: number; stars: number;
   overall: number; rarity: Rarity; edition: string; ability: string; attributes: Record<Attribute, number>;
   look: number; source: string; verified?: string; portrait?: string; art?:string;

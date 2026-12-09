@@ -1,4 +1,5 @@
 import type {Card,Position,Rarity} from './roster.ts';
+import {affiliation,realClubs} from './real-clubs.ts';
 
 const worldCup='https://www.fifa.com/en/articles/fifa-world-cup-2026-squads-confirmed';
 const women='https://www.fifa.com/en/tournaments/womens/womensworldcup/australia-new-zealand2023/articles/spain-england-connections-womens-world-cup-final-2023';
@@ -41,9 +42,11 @@ export const realCards:Card[]=footballers.map((p,i)=>{
   const [PAC,SHO,PAS,DRI,DEF,PHY]=p.stats;
   const rarity:Rarity=i<2?'Immortal':i<5?'Mythic':i%3===0?'Legendary':'Elite';
   const overall=rarity==='Immortal'?94:rarity==='Mythic'?90:rarity==='Legendary'?87:84;
-  return {id:cardId(i),playerId:'international-'+p.slug,name:p.name,country:p.country,club:p.country,nationTeam:p.country,league:'International',
+  const current=affiliation[p.slug],club=current&&realClubs[current.key];
+  return {id:cardId(i),playerId:'international-'+p.slug,name:p.name,country:p.country,club:club?.[0]??p.country,nationTeam:p.country,
+    league:club?.[1]??'International',clubNumber:current?.number,clubSource:current?.source,internationalNumber:p.number,
     position:p.position,secondary:p.secondary??[],number:p.number,foot:p.foot??'R',weakFoot:p.position==='GK'?3:4,stars:p.stars??(p.position==='GK'?1:3),
-    overall,rarity,edition:'International Series',ability:p.ability,attributes:{PAC,SHO,PAS,DRI,DEF,PHY},look:2000+i,art:p.slug,source:p.source??worldCup};
+    overall,rarity,edition:'International Series',ability:p.ability,attributes:{PAC,SHO,PAS,DRI,DEF,PHY},look:2000+i,art:p.slug,source:p.source??worldCup,verified:current?'2026-12-08':undefined};
 });
 export const scoutCards:Card[]=realCards.map((card,i)=>{
   const tier=i%3,overall=63+tier*6,penalty=card.overall-overall;

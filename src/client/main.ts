@@ -27,6 +27,7 @@ import {advanceCareer,careerForm,initialCareer,matchCredit,nextCampaign,schedule
 import type {Career,Facility} from '../shared/season.ts';
 import {badge,clubView,metrics,nextFixture,seasonView,standings} from './season-view.ts';
 import {localFeatured,showcase} from './appearance.ts';
+import {inspectSprite,spriteInspectorMarkup} from './sprite-inspector.ts';
 import {developed,train,trainingPoints,trainings,untrained} from '../shared/development.ts';
 import type {Training} from '../shared/development.ts';
 import {browserClaim,browserPurchase,browserResult,browserUpgrade,createBrowserClub,readBrowserClub,saveBrowserClub} from './browser-club.ts';
@@ -377,11 +378,12 @@ function cardDetail(id:string){
     }
   }
   const quantity=profile?.inventory[id]??0;
-  const metrics=[['Nation',c.country],['Series',c.edition],['Preferred foot',c.foot==='L'?'Left':'Right'],['Skill moves',c.stars+' / 5'],['Weak foot',c.weakFoot+' / 5'],['Playing style',c.ability],['Secondary role',c.secondary.join(', ')||'—'],['Shirt number',c.number]];
+  const metrics=[['Nation',c.country],['Club',c.club],['Club league',c.league],['Club shirt',c.clubNumber??'—'],['Series',c.edition],['Preferred foot',c.foot==='L'?'Left':'Right'],['Skill moves',c.stars+' / 5'],['Weak foot',c.weakFoot+' / 5'],['Playing style',c.ability],['Secondary role',c.secondary.join(', ')||'—'],['Card shirt',c.number]];
   const art=showcase[c.id];
   const names=['Pace','Shooting','Passing','Dribbling','Defending','Physical'];
   show(c.name,`<div class="detail-grid">${art?`<figure class="player-showcase"><img src="${art.body}" alt="${esc(c.name)} in a pixel-art kit"><figcaption>${c.position} · No. ${c.number}</figcaption></figure>`:playerCard(c,quantity,true)}<div><div class="detail-data">${metrics.map(([k,v])=>`<div><small>${k}</small><strong>${esc(v)}</strong></div>`).join('')}</div><div class="attribute-list">${attributes.map((key,i)=>`<div><span>${names[i]}</span><div class="retro-bar" role="meter" aria-label="${names[i]}" aria-valuemin="0" aria-valuemax="99" aria-valuenow="${c.attributes[key]}"><i style="width:${c.attributes[key]}%"></i></div><strong>${c.attributes[key]}</strong></div>`).join('')}</div></div></div><div class="row">
-  ${c.art?btn('Train with '+c.name.split(' ').at(-1),'practice-card:'+id,'primary','play'):''}
+  ${c.art?btn('Train with '+c.name.split(' ').at(-1),'practice-card:'+id,'primary','play')+
+    (c.clubSource?btn('Train in club colors','practice-card:'+id+':club','secondary'):'')+btn('Preview animations','sprite:'+id,'secondary'):''}
   ${screen==='recruit'&&!quantity?btn('Recruit · '+coins(price(c.rarity)),'confirm-recruit:'+id,'secondary','coin'):''}
   ${quantity?btn('Develop footballer','training:'+id,'primary','bolt'):''}${quantity>1?btn('Exchange duplicate','confirm-exchange:'+id,'secondary','coin'):''}
   ${screen==='recruit'||screen==='collection'?btn(compare===id?'Cancel comparison':'Compare','compare:'+id):''}</div>`,true);
@@ -418,8 +420,10 @@ function startOffline(config:Partial<Config>,featured?:FeaturedPlayer,local?:Loc
   closeModal();sound.init();sound.play('Kickoff');
   const athlete=config.practicePlayer?byId.get(config.practicePlayer):undefined;
   const slot=athlete?{GK:0,FB:1,CB:2,CM:6,WG:10,ST:9}[athlete.position]:-1;
+  const usesClub=Boolean(local?.season||local?.clubResult);
   const home=featured?{...defaultSheet,ids:starter.map((id,i)=>i==={CM:6,ST:9,WG:10}[featured.position]?featuredCardId(featured.id):id)}:
-    athlete?{...defaultSheet,ids:starter.includes(athlete.id)?starter:starter.map((id,i)=>i===slot?athlete.id:id)}:{...squad,development:profile?.development};
+    athlete?{...defaultSheet,ids:starter.includes(athlete.id)?starter:starter.map((id,i)=>i===slot?athlete.id:id)}:
+    usesClub?{...squad,development:profile?.development}:defaultSheet;
   game=new MatchScreen(settings,sound,()=>{game=undefined;if(local?.season)screen='season';render();},config,local?.side===1?[opponentSheet,home]:[home,opponentSheet],undefined,local);
 }
 function featuredDialog(){
@@ -458,7 +462,12 @@ async function purchase(kind:string,item:string){
     if(kind==='pack'){
       sound.play('pack');
       const cards=result.cards.map(id=>byId.get(id)!);
-      show('Pack opened',`<p>${cards.length} new pulls · ${coins(-result.delta)} coins</p><div class="reveal-grid ${settings.motion?'anim':''}">${cards.map(c=>playerCard(c)).join('')}</div><div class="row">${btn('Skip animation','skip-reveal','secondary')}${btn('Done','modal-close','primary','check')}</div>`,true);
+      const featured=cards.reduce((best,card)=>card.overall>best.overall?card:best);
+      const full=showcase[featured.id]?.body;
+      show('Pack opened',`<p>${cards.length} new pulls · ${coins(-result.delta)} coins</p>${full?`<div class="pack-walkout ${settings.motion?'anim':''}" data-pack-walkout>
+        <div aria-hidden="true" class="pack-tunnel"></div><img src="${full}" alt=""><div class="walkout-details"><span>${esc(featured.rarity)}</span>
+        <span>${esc(featured.country)} · ${featured.position}</span><strong>${featured.overall} · ${esc(featured.name)}</strong></div></div>`:''}
+        <div class="reveal-grid ${settings.motion?'anim':''}">${cards.map(c=>playerCard(c)).join('')}</div><div class="row">${btn('Skip animation','skip-reveal','secondary')}${btn('Done','modal-close','primary','check')}</div>`,true);
     }else{closeModal();toast(kind==='exchange'?'Duplicate exchanged.':'Footballer recruited.');}
   }catch(e){if(e instanceof Error&&/coins|already in|duplicate/i.test(e.message))pendingPurchase=undefined;throw e;}
   finally{buying=false;}
@@ -471,7 +480,7 @@ async function action(value:string){
   if(cmd==='setup'){setupDialog(arg);return;}
   if(cmd==='practice'){startOffline({...setup,stadium:selectedStadium,practice:true,difficulty:0,assist:settings.assist,passing,shooting});return;}
   if(cmd==='practice-card'&&byId.get(arg)?.art){
-    startOffline({...setup,stadium:selectedStadium,practice:true,practicePlayer:arg,difficulty:0,assist:settings.assist,passing,shooting});return;
+    startOffline({...setup,stadium:selectedStadium,practice:true,practicePlayer:arg,practicePalette:extra==='club'?'club':'national',difficulty:0,assist:settings.assist,passing,shooting});return;
   }
   if(cmd==='featured'){
     if(!localFeatured())return;
@@ -510,6 +519,11 @@ async function action(value:string){
     return;
   }
   if(cmd==='card'){cardDetail(arg);return;}
+  if(cmd==='sprite'){
+    const card=byId.get(arg);
+    if(card?.art){show(card.name+' · Animations',spriteInspectorMarkup());inspectSprite(modal,card);}
+    return;
+  }
   if(cmd==='training'){developmentView(arg);return;}
   if(cmd==='upgrade'){
     const next=browserClub()?browserUpgrade(arg,extra as Training):(await api<{profile:Profile}>('upgrade',
@@ -520,7 +534,7 @@ async function action(value:string){
   if(cmd==='page'){filter.page+=Number(arg);refreshCollection();document.getElementById('card-results')?.scrollIntoView({block:'start'});return;}
   if(cmd==='confirm-pack'||cmd==='confirm-recruit'||cmd==='confirm-exchange'){confirmBuy(cmd.slice(8),arg);return;}
   if(cmd==='buy'){await purchase(arg,extra);return;}
-  if(cmd==='skip-reveal'){modal.querySelector('.reveal-grid')?.classList.remove('anim');return;}
+  if(cmd==='skip-reveal'){for(const reveal of modal.querySelectorAll('.anim'))reveal.classList.remove('anim');return;}
   if(cmd==='claim'){
     const next=browserClub()?browserClaim(arg):(await api<{profile:Profile}>('objective',{item:arg})).profile;
     setProfile(next,false);render();toast('Objective reward claimed.');return;
