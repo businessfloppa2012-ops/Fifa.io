@@ -35,6 +35,8 @@ export class Store {
     }
     const stmts=roster.map(c=>({sql:'INSERT INTO player_definitions(id,definition) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET definition=excluded.definition',args:[c.id,JSON.stringify(c)]}));
     for(let i=0;i<stmts.length;i+=65)await db.batch(stmts.slice(i,i+65),'write');
+    await db.execute({sql:`WITH new_cards(card_id) AS (VALUES ${starter.map(()=>'(?)').join(',')})
+      INSERT OR IGNORE INTO inventory(user_id,card_id,quantity) SELECT users.id,new_cards.card_id,1 FROM users CROSS JOIN new_cards`,args:starter});
     return new Store(db);
   }
   private write<T>(fn:(tx:Transaction)=>Promise<T>):Promise<T>{

@@ -1,4 +1,4 @@
-import {autoLineup, byId, chemistry, clubs, formations, roster, starter, tactics} from './roster.ts';
+import {byId, chemistry, clubs, formations, roster, starter, tactics} from './roster.ts';
 import type {Card, Formation, Position, Tactic} from './roster.ts';
 import {gameplayProfiles} from './tempo.ts';
 import type {ChargeKind,Gameplay} from './tempo.ts';
@@ -8,6 +8,7 @@ import {skillNames} from './actions.ts';
 import type {Skill,ShotMode,TouchKick} from './actions.ts';
 import {developed} from './development.ts';
 import type {Development} from './development.ts';
+import {internationalAway} from './real-players.ts';
 export type {Gameplay} from './tempo.ts';
 
 export const FIELD = {w:1260,h:816,mouth:164,bar:35,boxDepth:182,boxHalfWidth:222,sixDepth:60,sixHalfWidth:100,penalty:120,centerRadius:100};
@@ -23,10 +24,11 @@ type Action = 'run' | 'kick' | 'shot' | 'slide' | 'dive' | 'skill' | 'celebrate'
   'roll' | 'rainbow' | 'heel' | 'volley' | 'header' | 'bicycle' | 'catch' | 'parry' | 'tackle' |
   'roulette' | 'elastico' | 'dragBack' | 'fakeShot' | 'croqueta' | 'sombrero';
 type Vec = {x:number;y:number};
-export interface Config {seconds:number;difficulty:number;classic:boolean;practice:boolean;local:boolean;teams:[number,number];weather:'Clear'|'Rain'|'Snow';stadium:'Night Park'|'Sunset Bowl'; offside:boolean; fouls:boolean; assist:boolean; passing?:PassingAssist; shooting?:PassingAssist; gameplay:Gameplay;}
+export interface Config {seconds:number;difficulty:number;classic:boolean;practice:boolean;local:boolean;teams:[number,number];weather:'Clear'|'Rain'|'Snow';stadium:'Night Park'|'Sunset Bowl'; offside:boolean; fouls:boolean; assist:boolean; passing?:PassingAssist; shooting?:PassingAssist; gameplay:Gameplay;practicePlayer?:string;}
 export const defaultConfig: Config = {seconds:360,difficulty:1,classic:true,practice:false,local:false,teams:[0,1],weather:'Clear',stadium:'Night Park',offside:true,fouls:true,assist:true,gameplay:'Authentic'};
 export interface Sheet {formation:Formation;tactic:Tactic;ids:string[];development?:Record<string,Development>;}
 export const defaultSheet: Sheet = {formation:'4-3-3',tactic:'Balanced',ids:starter};
+export const opponentSheet:Sheet={...defaultSheet,ids:internationalAway};
 interface Player extends Vec {id:number; card:Card; role:Position; team:Side; vx:number; vy:number; dx:number; dy:number; home:Vec; stamina:number; action:Action; anim:number; cooldown:number; yellow:number; out:boolean; chem:number;contact:number;stride:number;}
 interface Ball extends Vec {z:number;vx:number;vy:number;vz:number;spin:number;owner:number;last:number;lock:number;}
 interface Stats {poss:number;shots:number;target:number;passes:number;complete:number;tackles:number;saves:number;fouls:number;xg:number;}
@@ -64,7 +66,6 @@ export function shape(formation: Formation): Vec[] {
   return [{x:.065,y:.5}, ...rows.flatMap((count,row) => Array.from({length:count},(_,i) =>
     ({x:mix(.23,.79,row/(rows.length-1)),y:(i+1)/(count+1)})))];
 }
-const opponents = autoLineup(roster.filter(card => card.overall >= 69 && card.overall <= 78)).map(card => card.id);
 export class Match {
   config: Config;
   tick = 0;
@@ -102,7 +103,7 @@ export class Match {
   constructor(config: Partial<Config> = {}, sheets?: [Sheet,Sheet], human?: [boolean,boolean], seed = 0x861c) {
     this.config = {...defaultConfig,...config};
     this.human = human ?? [true,this.config.local];
-    const selectedSheets = sheets ?? [defaultSheet,{...defaultSheet,ids:opponents}];
+    const selectedSheets = sheets ?? [defaultSheet,opponentSheet];
     this.plans = [selectedSheets[0].tactic,selectedSheets[1].tactic];
     this.seed = seed || 1;
     this.players = ([0,1] as Side[]).flatMap(team => {
@@ -121,7 +122,7 @@ export class Match {
     this.begin('Kickoff',0,MID,this.config.practice?0:.85);
     if (this.config.practice) {
       this.human[1] = true;this.resume();
-      const featured=this.players.find(p=>p.team===0&&featuredCards.has(p.card.id));
+      const featured=this.players.find(p=>p.team===0&&(p.card.id===this.config.practicePlayer||featuredCards.has(p.card.id)));
       if(featured){
         const prior=this.players[this.selected[0]];
         if(prior!==featured)Object.assign(prior,prior.home);
@@ -194,7 +195,8 @@ export class Match {
         }
       }
     }
-    const taker = phase === 'Goal kick' ? this.players[team*11] : this.closest(team,spot);
+    const striker=phase==='Kickoff'?this.players.find(p=>p.team===team&&p.role==='ST'&&!p.out):undefined;
+    const taker = phase === 'Goal kick' ? this.players[team*11] : striker??this.closest(team,spot);
     this.phase = 'In play';
     if (!taker) return;
     const d = team ? -1 : 1;

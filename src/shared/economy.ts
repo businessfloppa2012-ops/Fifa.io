@@ -7,7 +7,7 @@ export const packs = [
   {id:'night',name:'Night League Pack',price:3000,count:3,theme:'gold',odds:[0,0,58,31,9,1.6,0,.4]},
 ] as const;
 export type Pack = typeof packs[number];
-export const packBuckets = rarities.map(tier=>roster.filter(c=>c.rarity===tier));
+export const packBuckets = rarities.map(tier=>roster.filter(c=>c.rarity===tier&&c.art));
 export function draw(pack:Pack, random:(max:number)=>number) {
   return Array.from({length:pack.count},()=>{
     let roll=random(10000);

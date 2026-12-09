@@ -8,7 +8,14 @@ import type {Training} from '../shared/development.ts';
 
 const storageKey='retro-league-browser-club-v1';
 export function readBrowserClub():Profile|null{
-  try{return JSON.parse(localStorage.getItem(storageKey)??'null');}
+  try{
+    const club:Profile|null=JSON.parse(localStorage.getItem(storageKey)??'null');
+    if(club){
+      for(const id of starter)club.inventory[id]??=1;
+      club.collected=Object.keys(club.inventory).length;
+    }
+    return club;
+  }
   catch{return null;}
 }
 export function saveBrowserClub(club:Profile){

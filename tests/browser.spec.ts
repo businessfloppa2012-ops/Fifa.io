@@ -294,7 +294,7 @@ test('Retro League plays on Canvas 2D with WebGL disabled and assets present',as
   await expect(page).toHaveTitle('Retro League');
   const portrait=page.locator('.spotlight-player img').first();
   await portrait.scrollIntoViewIfNeeded();
-  await expect.poll(()=>portrait.evaluate((image:HTMLImageElement)=>image.naturalWidth)).toBe(64);
+  await expect.poll(()=>portrait.evaluate((image:HTMLImageElement)=>image.naturalWidth)).toBeGreaterThan(80);
   await page.getByRole('button',{name:'Play Kickoff',exact:true}).click();
   await expect(page.getByLabel('Home kit')).toBeVisible();
   await page.getByLabel('Away kit').selectOption('alternate');
@@ -302,6 +302,33 @@ test('Retro League plays on Canvas 2D with WebGL disabled and assets present',as
   await expect(page.locator('[data-pitch="2D"]')).toBeVisible();
   await expect.poll(()=>page.locator('[data-pitch="2D"]').evaluate((c:HTMLCanvasElement)=>c.width)).toBeGreaterThan(360);
   expect(unsupported).toEqual([]);
+});
+test('Ronaldo and Messi use different player art and sliding uses a generated frame on the pitch',async({page,browserName})=>{
+  test.skip(browserName!=='chromium','Generated sprite frame selection is covered once');
+  await page.addInitScript(()=>{
+    const canvas=CanvasRenderingContext2D.prototype;
+    const draw=canvas.drawImage,frames:number[]=[];
+    Object.defineProperty(window,'footballerFrames',{value:frames});
+    canvas.drawImage=function(this:CanvasRenderingContext2D,img:CanvasImageSource,...args:number[]){
+      if(this.canvas.matches('[data-pitch]')&&img instanceof HTMLCanvasElement&&img.width===256&&img.height===64&&args.length===8)frames.push(args[0]);
+      return Reflect.apply(draw,this,[img,...args]);
+    } as typeof draw;
+  });
+  await page.goto('/?controls=1');
+  await expect(page.getByRole('button',{name:/Cristiano Ronaldo/}).locator('img')).toHaveAttribute('src',/ronaldo-body\.png$/);
+  await expect(page.getByRole('button',{name:/Lionel Messi/}).locator('img')).toHaveAttribute('src',/messi-body\.png$/);
+  await page.getByRole('button',{name:/Cristiano Ronaldo/}).click();
+  await page.getByRole('button',{name:'Train with Ronaldo'}).click();
+  await expect(page.locator('[data-player-name]')).toHaveText('7 Ronaldo');
+  const drawn=()=>page.evaluate(()=>(window as unknown as {footballerFrames:number[]}).footballerFrames);
+  await expect.poll(async()=>(await drawn()).includes(0)).toBeTruthy();
+  await page.keyboard.down('KeyQ');await page.keyboard.down('KeyD');
+  await expect.poll(async()=>(await drawn()).includes(128)).toBeTruthy();
+  await page.keyboard.up('KeyD');await page.keyboard.up('KeyQ');
+  await page.getByRole('button',{name:'Drills',exact:true}).click();
+  await page.getByRole('button',{name:/Win the ball/}).click();
+  await page.keyboard.press('KeyE');
+  await expect.poll(async()=>(await drawn()).includes(192)).toBeTruthy();
 });
 
 test('a season fixture updates standings and persists its result and facilities',async({page,browserName})=>{

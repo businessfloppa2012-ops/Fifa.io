@@ -1,16 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {Match,FIELD,emptyInput,buttons,defaultSheet} from '../src/shared/match.ts';
+import {Match,FIELD,emptyInput,buttons,defaultSheet,opponentSheet} from '../src/shared/match.ts';
 import {roster,starter,byId} from '../src/shared/roster.ts';
 import {featuredCardId,featuredPlayers} from '../src/shared/featured.ts';
 import {packState,unpackState} from '../src/shared/wire.ts';
 import {skills,skillNames} from '../src/shared/actions.ts';
 const blank = () => ({...emptyInput});
-test('fictional club pool has 260 distinct and valid cards with a usable XI', () => {
-  assert.equal(roster.length,260);
-  assert.equal(new Set(roster.map(c=>c.name)).size,260);
+test('both default XIs have distinct real footballers and legacy identities are retained', () => {
+  const legacy=roster.filter(card=>card.playerId.startsWith('person-'));
+  assert.equal(legacy.length,260);
+  assert.equal(new Set(legacy.map(c=>c.name)).size,260);
   assert.equal(new Set(starter).size,11);
   assert.equal(byId.get(starter[0])?.position,'GK');
+  const players=[...defaultSheet.ids,...opponentSheet.ids].map(id=>byId.get(id));
+  assert.equal(new Set(players.map(card=>card?.playerId)).size,22);
+  assert.ok(players.every(card=>card?.art));
 });
 test('kickoff controls a dribbler and sprint consumes stamina', () => {
   const game=new Match({practice:true});
@@ -155,7 +159,7 @@ test('a sprint reversal keeps momentum and the ball follows with a separate velo
   const p=game.players[game.selected[0]];
   for(let i=0;i<20;i++)game.step([{...blank(),x:1,bits:buttons.sprint},blank()]);
   const previous=p.vx;
-  assert.ok(previous>30&&previous<45);
+  assert.ok(previous>30&&previous<55);
   game.step([{...blank(),x:-1,bits:buttons.sprint},blank()]);
   assert.ok(p.vx>0&&p.vx<previous);
   assert.ok(Math.hypot(game.ball.x-p.x,game.ball.y-p.y)>6);

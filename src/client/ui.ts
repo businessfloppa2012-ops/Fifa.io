@@ -1,5 +1,5 @@
-import {attributes,byId,clubs,rarities,rarityColors} from '../shared/roster.ts';
-import {localFeatured,showcase} from './appearance.ts';
+import {attributes,clubs,rarities,rarityColors} from '../shared/roster.ts';
+import {localFeatured,showcase,spotlight} from './appearance.ts';
 import type {Card} from '../shared/roster.ts';
 import type {Config} from '../shared/match.ts';
 import {difficultyNames,gameplayProfiles,matchDurations} from '../shared/tempo.ts';
@@ -84,9 +84,8 @@ export function modes(heroOnly?:boolean) {
     <button class="club-tile" data-act="nav:squad"><div class="club-symbol lime">${icon('squad',22)}</div><div><b>My Squad</b><small>Set up your starting XI</small></div>${icon('chevron',18)}</button>
     <button class="club-tile" data-act="nav:packs"><div class="club-symbol violet">${icon('pack',22)}</div><div><b>Packs</b><small>Find your next signing</small></div>${icon('chevron',18)}</button>
     <button class="club-tile" data-act="nav:recruit"><div class="club-symbol cyan">${icon('search',22)}</div><div><b>Recruit</b><small>Find a footballer for your squad</small></div>${icon('chevron',18)}</button>
-  </div><section class="player-spotlight"><h2>Scout picks</h2><div class="spotlight-grid">${Object.keys(showcase).map(id=>{
-    const c=byId.get(id)!;
-    return `<button data-act="card:${id}" class="spotlight-player"><img loading="lazy" src="${showcase[id].body}" alt=""><span>${c.position} · ${c.number}</span><strong>${esc(c.name)}</strong></button>`;
+  </div><section class="player-spotlight"><h2>International stars</h2><div class="spotlight-grid">${spotlight.map(c=>{
+    return `<button data-act="card:${c.id}" class="spotlight-player"><img loading="lazy" src="${showcase[c.id].body}" alt=""><span>${esc(c.country)} · ${c.number}</span><strong>${esc(c.name)}</strong></button>`;
   }).join('')}</div></section>`;
   return heroOnly===true?hero:heroOnly===false?actions:hero+actions;
 }

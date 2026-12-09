@@ -3,6 +3,7 @@ import type {Input,Snapshot,Side} from '../shared/match.ts';
 import {byId} from '../shared/roster.ts';
 import {featuredByCard,featuredCards} from '../shared/featured.ts';
 import {clips,facing,poseFor,SpriteAtlas} from './sprites.ts';
+import {FootballerSprites} from './footballer-art.ts';
 import type {Kit,Pose} from './sprites.ts';
 export {portrait} from './sprites.ts';
 
@@ -83,6 +84,7 @@ export class Pitch {
   private radar:HTMLCanvasElement;
   private c:Ctx;
   private atlas=new SpriteAtlas();
+  private footballers=new FootballerSprites();
   private keeperKits:Kit[]=[{main:'#efb850',shade:'#985b32',shorts:'#342942'},{main:'#af9cf0',shade:'#5a4c9b',shorts:'#2a264c'}];
   private actors:(FrameStatus|undefined)[]=[];
   private art?:HTMLCanvasElement;
@@ -153,8 +155,10 @@ export class Pitch {
       const contact=pose==='rainbow'||pose==='heel'||pose==='sombrero'?0:clip.contact??0;
       const frame=charged?0:v.motion?(clip.loop?time%clip.frames.length:Math.min(time+contact,clip.frames.length-1)):Math.min(clip.contact??0,clip.frames.length-1);
       fill(c,selected?'#ffd978':'#143d40aa',x-4,y+1,9,2);
-      this.atlas.draw(c,x,y,size,card?.look??0,p.role==='GK'?this.keeperKits[p.team]:colors[p.team],facing(p.dx,p.dy),pose,frame,
-        featuredByCard.get(p.card),p.role==='GK',card?.foot,card?.number);
+      const kit=p.role==='GK'?this.keeperKits[p.team]:colors[p.team],dir=facing(p.dx,p.dy);
+      const imageDirection=dir==='left'||p.dx<-.12?'left':'right';
+      if(!this.footballers.draw(c,card,kit,imageDirection,x,y,size,pose,frame,ball.owner===p.id))
+        this.atlas.draw(c,x,y,size,card?.look??0,kit,dir,pose,frame,featuredByCard.get(p.card),p.role==='GK',card?.foot,card?.number);
       if(selected){
         const top=y-Math.round(size*.83)-4;
         fill(c,PALETTE.ink,x-4,top-1,9,4);fill(c,'#ffd978',x-3,top,7,2);fill(c,'#fff3c4',x-1,top+2,3,1);

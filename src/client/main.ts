@@ -4,7 +4,7 @@ import '@fontsource/pixelify-sans/latin-700.css';
 import './style.css';
 import './retro.css';
 import {io} from 'socket.io-client';
-import {defaultConfig,defaultSheet,shape} from '../shared/match.ts';
+import {defaultConfig,defaultSheet,opponentSheet,shape} from '../shared/match.ts';
 import type {Config,PassingAssist,Side} from '../shared/match.ts';
 import {unpackState} from '../shared/wire.ts';
 import type {WireState} from '../shared/wire.ts';
@@ -263,6 +263,7 @@ function squadView(){
   </div><div class="squad-metrics"><div><span>Rating</span><strong>${Math.round(cards.reduce((sum,c)=>sum+c.overall,0)/11)}</strong></div><div><span>Chemistry</span><strong>${links.reduce((sum,c)=>sum+c,0)}/33</strong></div></div>
   <p>Each player earns up to three chemistry points for their preferred position, a club link and a shared league or country.</p>
   ${btn('Auto-select XI','auto-squad','secondary','bolt')}
+  ${btn('Load International XI','international-squad','secondary','shirt')}
   ${mayProgress()?btn('Play for Club','setup:solo','primary','play'):''}
   </aside></div>`;
 }
@@ -279,7 +280,7 @@ function collectionView(recruit:boolean){
 }
 function cardResults(recruit:boolean){
   const q=filter.search.trim().toLowerCase();
-  const cards=(recruit?roster:owned()).filter(c=>(!filter.position||c.position===filter.position)&&(!filter.rarity||c.rarity===filter.rarity)&&
+  const cards=(recruit?roster.filter(c=>c.art):owned()).filter(c=>(!filter.position||c.position===filter.position)&&(!filter.rarity||c.rarity===filter.rarity)&&
     (!filter.nation||c.country===filter.nation)&&(!filter.league||c.league===filter.league)&&(!q||(c.name+' '+c.club+' '+c.country).toLowerCase().includes(q)))
     .sort((a,b)=>filter.sort==='name'?a.name.localeCompare(b.name):filter.sort==='price'?price(a.rarity)-price(b.rarity):attributes.includes(filter.sort as keyof Card['attributes'])?b.attributes[filter.sort as keyof Card['attributes']]-a.attributes[filter.sort as keyof Card['attributes']]:b.overall-a.overall);
   const start=filter.page*18;
@@ -376,11 +377,12 @@ function cardDetail(id:string){
     }
   }
   const quantity=profile?.inventory[id]??0;
-  const metrics=[['Nationality',c.country],['League',c.league],['Preferred foot',c.foot==='L'?'Left':'Right'],['Skill moves',c.stars+' / 5'],['Weak foot',c.weakFoot+' / 5'],['Playing style',c.ability],['Secondary role',c.secondary.join(', ')||'—'],['Club number',c.number]];
+  const metrics=[['Nation',c.country],['Series',c.edition],['Preferred foot',c.foot==='L'?'Left':'Right'],['Skill moves',c.stars+' / 5'],['Weak foot',c.weakFoot+' / 5'],['Playing style',c.ability],['Secondary role',c.secondary.join(', ')||'—'],['Shirt number',c.number]];
   const art=showcase[c.id];
   const names=['Pace','Shooting','Passing','Dribbling','Defending','Physical'];
   show(c.name,`<div class="detail-grid">${art?`<figure class="player-showcase"><img src="${art.body}" alt="${esc(c.name)} in a pixel-art kit"><figcaption>${c.position} · No. ${c.number}</figcaption></figure>`:playerCard(c,quantity,true)}<div><div class="detail-data">${metrics.map(([k,v])=>`<div><small>${k}</small><strong>${esc(v)}</strong></div>`).join('')}</div><div class="attribute-list">${attributes.map((key,i)=>`<div><span>${names[i]}</span><div class="retro-bar" role="meter" aria-label="${names[i]}" aria-valuemin="0" aria-valuemax="99" aria-valuenow="${c.attributes[key]}"><i style="width:${c.attributes[key]}%"></i></div><strong>${c.attributes[key]}</strong></div>`).join('')}</div></div></div><div class="row">
-  ${screen==='recruit'&&!quantity?btn('Recruit · '+coins(price(c.rarity)),'confirm-recruit:'+id,'primary','coin'):''}
+  ${c.art?btn('Train with '+c.name.split(' ').at(-1),'practice-card:'+id,'primary','play'):''}
+  ${screen==='recruit'&&!quantity?btn('Recruit · '+coins(price(c.rarity)),'confirm-recruit:'+id,'secondary','coin'):''}
   ${quantity?btn('Develop footballer','training:'+id,'primary','bolt'):''}${quantity>1?btn('Exchange duplicate','confirm-exchange:'+id,'secondary','coin'):''}
   ${screen==='recruit'||screen==='collection'?btn(compare===id?'Cancel comparison':'Compare','compare:'+id):''}</div>`,true);
 }
@@ -412,12 +414,13 @@ function previewClubs(teams:[number,number],form=''){
   return `<div>${badge(teams[0])}<strong>${clubs[teams[0]].name}</strong><small>Home</small></div><span>V</span><div>${badge(teams[1])}<strong>${clubs[teams[1]].name}</strong><small>Away</small></div>`+
     `<small class="preview-context">Formation ${squad.formation}${form?' · Form '+form:''}</small>`;
 }
-const away={...defaultSheet,ids:autoLineup(roster.filter(c=>c.overall>=69&&c.overall<=78)).map(c=>c.id)};
 function startOffline(config:Partial<Config>,featured?:FeaturedPlayer,local?:LocalPresentation){
   closeModal();sound.init();sound.play('Kickoff');
+  const athlete=config.practicePlayer?byId.get(config.practicePlayer):undefined;
+  const slot=athlete?{GK:0,FB:1,CB:2,CM:6,WG:10,ST:9}[athlete.position]:-1;
   const home=featured?{...defaultSheet,ids:starter.map((id,i)=>i==={CM:6,ST:9,WG:10}[featured.position]?featuredCardId(featured.id):id)}:
-    {...squad,development:profile?.development};
-  game=new MatchScreen(settings,sound,()=>{game=undefined;if(local?.season)screen='season';render();},config,local?.side===1?[away,home]:[home,away],undefined,local);
+    athlete?{...defaultSheet,ids:starter.includes(athlete.id)?starter:starter.map((id,i)=>i===slot?athlete.id:id)}:{...squad,development:profile?.development};
+  game=new MatchScreen(settings,sound,()=>{game=undefined;if(local?.season)screen='season';render();},config,local?.side===1?[opponentSheet,home]:[home,opponentSheet],undefined,local);
 }
 function featuredDialog(){
   show('Featured Players',`<div class="featured-list">${featuredPlayers.map(p=>`<button class="drill featured-option" data-act="featured:${p.id}">
@@ -467,6 +470,9 @@ async function action(value:string){
   if(cmd==='modal-close'){closeModal();return;}
   if(cmd==='setup'){setupDialog(arg);return;}
   if(cmd==='practice'){startOffline({...setup,stadium:selectedStadium,practice:true,difficulty:0,assist:settings.assist,passing,shooting});return;}
+  if(cmd==='practice-card'&&byId.get(arg)?.art){
+    startOffline({...setup,stadium:selectedStadium,practice:true,practicePlayer:arg,difficulty:0,assist:settings.assist,passing,shooting});return;
+  }
   if(cmd==='featured'){
     if(!localFeatured())return;
     const player=featuredPlayers.find(p=>p.id===arg);
@@ -527,6 +533,9 @@ async function action(value:string){
       .sort((a,b)=>Number(b.position===role)-Number(a.position===role)||b.overall-a.overall).map(c=>playerCard(c,0,true)).join('')}</div>`,true);return;
   }
   if(cmd==='auto-squad'){squad.ids=autoLineup(owned(),squad.formation).map(c=>c.id);render();return;}
+  if(cmd==='international-squad'){
+    squad.ids=[...starter];squad.formation='4-3-3';render();return;
+  }
   if(cmd==='save-squad'){
     if(!profile){toast('Squad selected for this browser session.');return;}
     if(browserClub()){

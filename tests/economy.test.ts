@@ -38,7 +38,8 @@ test('concurrent requests debit once, invalid purchases roll back, account survi
     assert.equal((await store.profile(id)).coins,4250);
     const rare=roster.find(c=>c.rarity==='Immortal')!;
     await assert.rejects(store.buy(id,'recruit',rare.id,randomUUID()),/more coins/);
-    const candidate=roster.find(c=>c.rarity==='Common'&&!a.cards.includes(c.id))!;
+    const starters=new Set(initial.squad.ids.map(id=>byId.get(id)!.playerId));
+    const candidate=roster.find(c=>c.rarity==='Common'&&!a.cards.includes(c.id)&&!starters.has(c.playerId))!;
     await store.buy(id,'recruit',candidate.id,randomUUID());
     await assert.rejects(store.buy(id,'recruit',candidate.id,randomUUID()),/already in/);
     const saved={...initial.squad,name:'Matchday XI',tactic:'High Press',ids:[...initial.squad.ids.slice(0,10),candidate.id]};

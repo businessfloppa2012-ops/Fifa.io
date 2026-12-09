@@ -1,4 +1,5 @@
 import authorized from './authorized-roster.json' with {type:'json'};
+import {internationalHome,realCards,scoutCards} from './real-players.ts';
 
 export type Position = 'GK' | 'CB' | 'FB' | 'CM' | 'WG' | 'ST';
 export type Rarity = 'Common' | 'Uncommon' | 'Rare' | 'Elite' | 'Legendary' | 'Mythic' | 'Icon' | 'Immortal';
@@ -8,7 +9,7 @@ export interface Card {
   nationTeam?: string; internationalNumber?: number; dateOfBirth?: string; height?: number;
   position: Position; secondary: Position[]; number: number; foot: 'L' | 'R'; weakFoot: number; stars: number;
   overall: number; rarity: Rarity; edition: string; ability: string; attributes: Record<Attribute, number>;
-  look: number; source: string; verified?: string; portrait?: string;
+  look: number; source: string; verified?: string; portrait?: string; art?:string;
 }
 export const attributes: Attribute[] = ['PAC','SHO','PAS','DRI','DEF','PHY'];
 export const rarities: Rarity[] = ['Common','Uncommon','Rare','Elite','Legendary','Mythic','Icon','Immortal'];
@@ -47,7 +48,7 @@ const fictional: Card[] = Array.from({length:260}, (_,i) => {
     overall,rarity,edition:overall>=92?'Aurora Series':overall>=87?'Club Hero':overall>=82?'Rising Star':'Base',
     ability:abilities[position],attributes:ratings,look:i,source:'Football.io original fictional roster'};
 });
-export const roster: Card[] = [...fictional,...authorized as Card[]];
+export const roster: Card[] = [...realCards,...scoutCards,...fictional,...authorized as Card[]];
 export const byId = new Map(roster.map(card => [card.id,card]));
 export const formations = {
   '4-3-3':['GK','FB','CB','CB','FB','CM','CM','CM','WG','ST','WG'],
@@ -86,7 +87,7 @@ export function chemistry(cards: Card[], formation: Formation) {
     Number(cards.some(other => other !== card && other.club === card.club)) +
     Number(cards.some(other => other !== card && (other.country === card.country || other.league === card.league))));
 }
-export const starter = autoLineup(fictional.filter(card => card.overall >= 66 && card.overall <= 74)).map(card => card.id);
+export const starter = internationalHome;
 export const clubs = [
   {name:'Northstar FC', short:'NTH', main:'#62edc5', shade:'#157c80', shorts:'#153338'},
   {name:'Crimson City', short:'CRC', main:'#ff688c', shade:'#972e68', shorts:'#3b1b47'},

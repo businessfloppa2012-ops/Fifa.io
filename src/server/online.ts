@@ -1,18 +1,16 @@
 import {randomBytes,randomInt,randomUUID} from 'node:crypto';
 import type {Server,Socket} from 'socket.io';
-import {Match,STEP,clamp,defaultConfig,defaultSheet,emptyInput,inputMask} from '../shared/match.ts';
+import {Match,STEP,clamp,defaultConfig,defaultSheet,emptyInput,inputMask,opponentSheet} from '../shared/match.ts';
 import {skills,shotModes,touchKicks} from '../shared/actions.ts';
 import type {Skill,ShotMode,TouchKick} from '../shared/actions.ts';
 import {packState} from '../shared/wire.ts';
 import type {Config,Input,Sheet,Side} from '../shared/match.ts';
 import {matchDurations} from '../shared/tempo.ts';
-import {autoLineup,roster} from '../shared/roster.ts';
 import type {Actor,Store} from './store.ts';
 
 type Mode='private'|'casual'|'ranked'|'solo';
 type Seat={name:string;actor?:Actor;token:string;socket?:Socket;last:number;input:Input;edges:Input[];ready:boolean;sheet:Sheet;limited:{start:number;count:number};joined:number;queueAt:number};
 type Room={code:string;id:string;mode:Mode;seats:[Seat,Seat?];config:Config;game?:Match;finished?:number;made:number;watchers:Set<string>};
-const aiSheet={...defaultSheet,ids:autoLineup(roster.filter(c=>c.overall>=69&&c.overall<=78)).map(c=>c.id)};
 const textCode=/^[A-F0-9]{6}$/;
 const MAX=35;
 const record=(data:unknown): Record<string,unknown> => data && typeof data==='object' ? data as Record<string,unknown> : {};
@@ -51,6 +49,7 @@ export function installOnline(io:Server,store:Store|undefined,resolve:(cookie:st
   function attach(room:Room,socket:Socket,side?:Side){
     const seat=side===undefined?undefined:room.seats[side];
     if(seat){
+      if(side===1&&!seat.actor)seat.sheet=opponentSheet;
       if(seat.socket && seat.socket.id!==socket.id){
         membership.delete(seat.socket.id);void seat.socket.leave(room.code);seat.socket.emit('ended','Seat resumed in another tab.');
       }
@@ -65,7 +64,7 @@ export function installOnline(io:Server,store:Store|undefined,resolve:(cookie:st
     if(room.game&&!room.finished)return;
     room.id=randomUUID();room.finished=undefined;
     for(const seat of room.seats)if(seat){seat.input={...emptyInput};seat.edges=[];seat.last=Date.now();}
-    room.game=new Match(room.config,[room.seats[0].sheet,room.seats[1]?.sheet??aiSheet],[true,room.mode!=='solo'],randomInt(1,0x7fffffff));
+    room.game=new Match(room.config,[room.seats[0].sheet,room.seats[1]?.sheet??opponentSheet],[true,room.mode!=='solo'],randomInt(1,0x7fffffff));
     lobby(room);io.to(room.code).emit('state',packState(room.game.snapshot()));
   }
   function erase(room:Room,reason?:string){
