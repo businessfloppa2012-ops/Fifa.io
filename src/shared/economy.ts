@@ -41,6 +41,7 @@ export interface Profile {
   development:Record<string,Development>;
   kickoff?:Kickoff;
   rankPoints?:number;
+  team?:import('./team.ts').TeamSetup;
   squad:{name:string;formation:import('./roster.ts').Formation;tactic:import('./roster.ts').Tactic;ids:string[]};
   claims:string[];history:History[];played:number;wins:number;draws:number;goals:number;against:number;collected:number;
 }

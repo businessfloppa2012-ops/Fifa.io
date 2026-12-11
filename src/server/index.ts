@@ -97,6 +97,13 @@ app.post('/api/logout',async(req,res)=>{
 app.post('/api/squad',async(req,res)=>{
   const actor=await identity(req);await db().squad(actor.id,req.body??{});res.json({profile:await db().profile(actor.id)});
 });
+app.post('/api/team-setup',async(req,res)=>{
+  const actor=await identity(req);await db().configureTeam(actor.id,req.body);res.json({profile:await db().profile(actor.id)});
+});
+app.post('/api/train-materials',async(req,res)=>{
+  const actor=await identity(req);await db().trainMaterials(actor.id,req.body?.card,req.body?.materials,req.body?.key);
+  res.json({profile:await db().profile(actor.id)});
+});
 app.post('/api/upgrade',async(req,res)=>{
   const actor=await identity(req);await db().upgrade(actor.id,req.body?.card,req.body?.field,req.body?.expected);
   res.json({profile:await db().profile(actor.id)});

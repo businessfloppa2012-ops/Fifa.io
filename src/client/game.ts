@@ -16,12 +16,14 @@ import type {MeterPosition,TrainerMode} from './trainer.ts';
 import {restartName} from '../shared/match-rules.ts';
 import {earnings} from '../shared/kickoff.ts';
 import {decisionMarkup,matchTimeline,shootoutBoard} from './match-presentation.ts';
+import {matchTeamPanel} from './team-view.ts';
+import type {MatchTeamView,TeamCommand} from '../shared/team.ts';
 
 export const playerLabelModes=['Nearby','Controlled','Off'] as const;
 export interface Settings extends Omit<Visuals,'quality'|'touchDevice'> {volume:number;music:boolean;aimGuide:boolean;touch:number;opacity:number;sensitivity:number;fps:number;assist:boolean;
   keys:Bindings;quality:Visuals['quality']|'Auto';mobileQuality:Settings['quality'];mobileFps:number;
   playerLabels:typeof playerLabelModes[number];trainer:TrainerMode;meter:MeterPosition;autoPlay:boolean;controlVersion?:number;touchSkills:TouchSkills;mirrorTouch:boolean;swapPadKick:boolean;}
-type Online={side:Side|null;send:(c:Input)=>void;leave:()=>void;label:string};
+type Online={side:Side|null;send:(c:Input)=>void;leave:()=>void;label:string;manage:(command:TeamCommand)=>Promise<MatchTeamView|null>};
 import type {Lesson} from './kickoff-view.ts';
 
 export type LocalPresentation={lesson?:Lesson;completeLesson?:()=>void;kits?:[boolean,boolean];side?:Side;season?:{title:string;fitness:number;save:(score:[number,number])=>string};
@@ -81,6 +83,11 @@ export class MatchScreen {
   private toastUntil=0;
   private paused=false;
   private result=false;
+  private teamMenu=false;
+  private teamBusy=false;
+  private teamMessage='';
+  private teamKey='';
+  private teamButton:HTMLButtonElement;
   private disconnected='';
   private reward='';
   private lastInput:Input=emptyInput;
@@ -118,7 +125,7 @@ export class MatchScreen {
     this.screen.style.setProperty('--touch-alpha',String(settings.opacity/100));
     this.screen.innerHTML=`<header class="match-header"><button class="icon-btn" data-game="exit" aria-label="Leave match">${icon('arrow').replace('<svg','<svg class="rotate"')}</button><div class="match-heading"><strong>${online?esc(online.label):local?.season?esc(local.season.title):local?.clubResult?'Play for Club':config.practice?'Practice Arena':config.local?'Local Multiplayer':'Kickoff'}</strong><small>${online?'Online match':config.practice?'Free training':this.current?.config.gameplay??'Match'}</small></div><span id="net-indicator"></span>
       ${local?.lesson?'<button class="btn glass arena-tools" data-game="retry-lesson">Retry</button>':config.practice&&!online?'<button class="btn glass arena-tools" data-game="drills">Drills</button><button class="btn glass arena-tools" data-game="reset-drill" hidden>Reset drill</button>':''}
-      <button class="icon-btn" data-game="pause" aria-label="Pause or open match menu">${icon('pause')}</button></header>
+      <button class="btn glass arena-tools" data-game="team" hidden>Team</button><button class="icon-btn" data-game="pause" aria-label="Pause or open match menu">${icon('pause')}</button></header>
     <div class="stage">
       <canvas class="field-canvas" aria-label="Football pitch" data-pitch="2D" tabindex="0"></canvas>
       <div class="match-score" data-score></div><span class="auto-play-status" data-auto-status hidden>Auto Play</span>
@@ -144,6 +151,7 @@ export class MatchScreen {
     const surface=this.screen.querySelector<HTMLCanvasElement>('.field-canvas')!;
     this.pitch=new Pitch(surface,this.screen.querySelector('.radar')!);
     this.scorer=this.screen.querySelector('[data-scorer]')!;
+    this.teamButton=this.screen.querySelector('[data-game="team"]')!;
     this.playerName=this.screen.querySelector('[data-player-name]')!;
     this.refereeBanner=this.screen.querySelector('[data-referee]')!;
     this.setPieceHud=this.screen.querySelector('[data-set-piece]')!;
@@ -164,6 +172,10 @@ export class MatchScreen {
       const name=(e.target as HTMLElement).closest<HTMLElement>('[data-game]')?.dataset.game ??
         (e.target as HTMLElement).closest<HTMLElement>('[data-act]')?.dataset.act;
       if(name==='pause'||name==='resume')this.toggle();
+      if(name==='team')this.openTeam();
+      if(name==='close-team')this.closeTeam();
+      if(name?.startsWith('apply-plan:'))void this.teamCommand({type:'plan',slot:Number(name.slice(11))});
+      if(name?.startsWith('cancel-sub:'))void this.teamCommand({type:'cancel-sub',out:Number(name.slice(11))});
       if(name==='exit')this.exit();
       if(name==='skip-replay')this.finishReplay();
       if(name==='drills')this.showDrills();
@@ -182,6 +194,17 @@ export class MatchScreen {
         this.localMatchId=requestId();this.reward='';this.lastGoal=undefined;
         this.refereeUntil=0;this.scorerUntil=0;this.toastUntil=0;
         this.eventLog=[];this.history=[];this.finishReplay();this.overlay().hidden=true;}
+    });
+    this.screen.addEventListener('submit',event=>{
+      const form=event.target as HTMLFormElement;
+      if(!form.hasAttribute('data-match-sub'))return;
+      event.preventDefault();
+      const data=new FormData(form);
+      void this.teamCommand({type:'sub',out:Number(data.get('out')),incoming:String(data.get('in')??'')});
+    });
+    this.screen.addEventListener('change',event=>{
+      const element=event.target as HTMLSelectElement;
+      if(element.name==='out'&&element.form?.hasAttribute('data-match-sub'))this.filterReserves();
     });
     this.frame=requestAnimationFrame(this.loop);
   }
@@ -285,7 +308,11 @@ export class MatchScreen {
         charge:s.charge?.[this.side],power:s.power[this.side],shots:s.stats[this.side].shots,passes:s.stats[this.side].passes,
         score:s.score,action:p?.action,ack:s.ack[this.side]});
     }
-    if(s.phase==='Full-time'&&!this.result){this.result=true;this.showResult(s);}
+    const team=s.management?.[this.side];
+    const hideTeam=!team||s.phase==='Full-time'||Boolean(s.shootout)||this.online?.side===null;
+    if(this.teamButton.hidden!==hideTeam)this.teamButton.hidden=hideTeam;
+    if(s.phase==='Full-time'&&!this.result){this.result=true;this.teamMenu=false;this.showResult(s);}
+    if(this.teamMenu&&!this.teamBusy&&team&&JSON.stringify(team)!==this.teamKey)this.paintTeam(team);
     this.checkLesson(s);
     if(!this.result){
       const kicker=s.players[this.lastOwner];
@@ -322,7 +349,7 @@ export class MatchScreen {
         this.lastEvent=Math.max(this.lastEvent,ev.tick);
       }
       const notice=this.disconnected || (this.replay?'INSTANT REPLAY · 0.5×':s.keeperCountdown?'Goalkeeper · '+s.keeperCountdown+' s':now<this.toastUntil?this.recent:s.phase==='In play'||s.restart?'':s.phase);
-      const hud=[s.score,s.phase,Math.floor(s.clock),s.selected,Math.round(s.players[s.selected[this.side]]?.stamina??0),Math.round(s.power[this.side]*100),s.tactics[this.side],notice].join('|');
+      const hud=[s.score,s.phase,Math.floor(s.clock),s.selected,Math.round(s.players[s.selected[this.side]]?.stamina??0),Math.round(s.power[this.side]*100),s.tactics[this.side],team?.active,team?.captain,notice].join('|');
       if(hud!==this.hud){this.hud=hud;this.renderHud(s,notice);}
     }
     this.scorer.hidden=this.result||now>=this.scorerUntil;
@@ -523,19 +550,60 @@ export class MatchScreen {
     notify.textContent=notice;notify.classList.toggle('visible',!!notice);
     const footerPower=!this.settings.meter||this.settings.meter==='HUD'||this.settings.meter==='Both';
     const athlete=this.screen.querySelector('[data-athlete]')!;
-    if(card&&player&&this.athleteHud!==card.id){
+    const team=s.management?.[this.side];
+    const captain=team?.captain===card?.id&&Boolean(card);
+    if(card&&player&&this.athleteHud!==card.id+captain){
       const portrait=showcase[card.id]?.portrait;
-      athlete.innerHTML=`<div class="athlete-identity">${portrait?`<img src="${esc(portrait)}" alt="">`:''}<b>${card.number}</b></div><div><strong title="${esc(card.name)}">${esc(card.name)}</strong><div class="meter"><span></span></div>${footerPower?'<div class="meter power"><span></span></div>':''}</div>`;
-      this.athleteHud=card.id;
+      athlete.innerHTML=`<div class="athlete-identity">${portrait?`<img src="${esc(portrait)}" alt="">`:''}<b>${card.number}</b></div><div><strong title="${esc(card.name)}">${captain?'C · ':''}${esc(card.name)}</strong><div class="meter"><span></span></div>${footerPower?'<div class="meter power"><span></span></div>':''}</div>`;
+      this.athleteHud=card.id+captain;
     }
     const stamina=athlete.querySelector<HTMLElement>('.meter:not(.power) span');
     const power=athlete.querySelector<HTMLElement>('.meter.power span');
     if(stamina&&player)stamina.style.width=Math.round(player.stamina)+'%';
     if(power)power.style.width=Math.round(s.power[this.side]*100)+'%';
-    this.screen.querySelector('[data-tactic]')!.textContent=s.tactics[this.side];
+    this.screen.querySelector('[data-tactic]')!.textContent=(team?.active!=null?team.plans[team.active]?.name:undefined)??s.tactics[this.side];
+  }
+  private openTeam(){
+    const team=this.current?.management?.[this.side];
+    if(!team||this.result||this.replay||this.online?.side===null)return;
+    this.teamMenu=true;this.teamMessage='';this.paused=true;this.clearControls();
+    this.paintTeam(team);
+  }
+  private paintTeam(team:MatchTeamView){
+    if(!this.current)return;
+    this.teamKey=JSON.stringify(team);
+    this.overlay().hidden=false;
+    this.overlay().innerHTML=matchTeamPanel(this.current,this.side,team,this.teamMessage);
+    this.filterReserves();
+  }
+  private filterReserves(){
+    const form=this.screen.querySelector<HTMLFormElement>('[data-match-sub]');
+    if(!form)return;
+    const out=form.elements.namedItem('out') as HTMLSelectElement;
+    const bench=form.elements.namedItem('in') as HTMLSelectElement;
+    for(const option of bench.options)option.disabled=option.dataset.keeper!==out.selectedOptions[0]?.dataset.keeper;
+    if(bench.selectedOptions[0]?.disabled)bench.selectedIndex=Array.from(bench.options).findIndex(option=>!option.disabled);
+  }
+  private closeTeam(){
+    this.teamMenu=false;this.paused=false;this.overlay().hidden=true;this.clearControls();this.controls.focus();
+  }
+  private async teamCommand(command:TeamCommand){
+    if(!this.teamMenu||!this.current||this.teamBusy||this.result)return;
+    this.teamBusy=true;
+    let team=this.current.management?.[this.side];
+    try{
+      if(this.match){
+        this.match.manageTeam(this.side,command);this.current=this.match.snapshot();
+        team=this.current.management?.[this.side];
+      }else if(this.online)team=await this.online.manage(command);
+      this.teamMessage=command.type==='plan'?'Game Plan updated.':command.type==='cancel-sub'?'Substitution cancelled.':
+        team?.pending.some(p=>p.out===command.out)?'Substitution queued for the next stoppage.':'Substitution made.';
+    }catch(error){this.teamMessage=(error as Error).message;}
+    finally{this.teamBusy=false;if(this.teamMenu&&team)this.paintTeam(team);}
   }
   private toggle(){
     if(this.result||this.lessonComplete)return;
+    if(this.teamMenu){this.closeTeam();return;}
     if(this.replay){this.finishReplay();return;}
     this.paused=!this.paused;this.clearControls();
     const layer=this.overlay();layer.hidden=!this.paused;

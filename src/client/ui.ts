@@ -30,7 +30,7 @@ const paths:Record<string,string>={
 export function icon(name:string,size=20) {return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name]??paths.info}</svg>`;}
 export function esc(v:unknown) {return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));}
 export function coins(n:number) {return new Intl.NumberFormat('en-US').format(n);}
-export function section(title:string,description:string,action='') {return `<div class="page-head"><div><h1>${title}</h1><p>${description}</p></div>${action}</div>`;}
+export function section(title:string,description:string,action='',className='') {return `<div class="page-head ${className}"><div><h1>${title}</h1><p>${description}</p></div>${action}</div>`;}
 export function btn(label:string, action:string, style='secondary',symbol='') {return `<button class="btn ${style}" data-act="${action}">${symbol?icon(symbol,18):''}${label}</button>`;}
 export function option(value:string|number,label:string,current:string|number){return `<option value="${esc(value)}" ${value===current?'selected':''}>${esc(label)}</option>`;}
 export function field(label:string,content:string){return `<label class="field"><span>${label}</span>${content}</label>`;}

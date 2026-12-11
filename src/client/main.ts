@@ -31,14 +31,18 @@ import type {Career,Facility} from '../shared/season.ts';
 import {badge,clubView,seasonView,standings} from './season-view.ts';
 import {localFeatured,showcase,spotlight} from './appearance.ts';
 import {inspectSprite,previewSkill,skillPreviewMarkup,spriteInspectorMarkup} from './sprite-inspector.ts';
-import {developed,rankPreview,ranks,train,trainingCap,trainingLevel,trainingPoints,trainings,untrained} from '../shared/development.ts';
+import {developed,materialCost,materialPreview,rankPreview,ranks,train,trainingCap,trainingLevel,trainingMaterials,trainingPoints,trainings,untrained} from '../shared/development.ts';
 import type {Training} from '../shared/development.ts';
 import {cardList,draftView,lessons,missionsView,openingHistory,quickLessons,welcomeView} from './kickoff-view.ts';
 import type {AcademyPath} from './kickoff-view.ts';
 import {draftOdds,draftPools,drawBands,missionDone,missions,ratingBucket,starterCoins} from '../shared/kickoff.ts';
 import type {DraftPool} from '../shared/kickoff.ts';
 import {playWalkout} from './pack-walkout.ts';
-import {browserClaim,browserClaimKickoff,browserPurchase,browserRank,browserResult,browserStarter,browserUpgrade,createBrowserClub,readBrowserClub,saveBrowserClub} from './browser-club.ts';
+import {browserClaim,browserClaimKickoff,browserConfigureTeam,browserPurchase,browserRank,browserResult,browserSquad,browserStarter,browserTrainMaterials,browserUpgrade,createBrowserClub,readBrowserClub} from './browser-club.ts';
+import {editTeamView,planPitch,teamPages} from './team-view.ts';
+import type {TeamPage} from './team-view.ts';
+import {roleLabels,teamSetup} from '../shared/team.ts';
+import type {MatchTeamView} from '../shared/team.ts';
 
 const app=document.querySelector<HTMLElement>('#app')!;
 const modal=document.createElement('dialog');
@@ -60,7 +64,7 @@ let screen=new URL(location.href).searchParams.has('room')?'online':'home';
 const destinations=[
   {id:'home',label:'Home',icon:'home',sections:['home']},
   {id:'play',label:'Play',icon:'play',sections:['play','season','standings','online','academy','welcome']},
-  {id:'squad',label:'Club',icon:'shirt',sections:['squad','collection','stars','club','shop']},
+  {id:'squad',label:'Club',icon:'shirt',sections:['squad','team','collection','stars','club','shop']},
   {id:'missions',label:'Events',icon:'target',sections:['missions','objectives']},
   {id:'packs',label:'Store',icon:'pack',sections:['packs','draft','recruit']},
 ];
@@ -83,6 +87,7 @@ let service:'checking'|'up'|'down'='checking';
 let profile:Profile|null=null;
 let squad={name:'First XI',...defaultSheet,ids:[...starter]};
 let game:MatchScreen|undefined;
+let teamPage:TeamPage='plans',planSlot=0;
 let editSlot=-1;
 let compare:string|undefined;
 let leaders:{username:string;rating:number;best:number}[]=[];
@@ -168,6 +173,7 @@ socket.on('state',(packet:WireState)=>{
       navigate(current.mode==='solo'?'play':'online');
     },state.config,undefined,{side:current.side,label:current.side===null?'Spectating':name[current.mode],
       send:input=>{if(socket.connected)socket.emit('input',input);},
+      manage:async command=>(await onlineEvent('team-command',{...command})).team as MatchTeamView|null,
       leave:()=>{socket.emit('leave',{});forgetSeat();}});
     sound.play('Kickoff');
   }
@@ -250,6 +256,7 @@ function view():string{
     case 'club':return clubView(careerState(),profile?.coins??null);
     case 'online':return onlineView();
     case 'squad':return squadView();
+    case 'team':return profile?.squad.ids.length===11?editTeamView(profile,teamPage,planSlot):squadView();
     case 'collection':return collectionView(false);
     case 'stars':return section('International stars','Inspect players or practise with them.',btn('Back to Players','nav:collection'))+
       `<div class="spotlight-grid">${spotlight.map(card=>`<button data-act="card:${card.id}" class="spotlight-player">
@@ -317,6 +324,7 @@ function squadView(){
   if(squad.ids.length!==11)return section('My Squad','Your starting squad has room for 11 footballers.')+progression();
   const cards=squad.ids.map(id=>ownedCard(id)!);
   const links=chemistry(cards,squad.formation);
+  const bench=profile?teamSetup(profile.team,profile.squad.ids,profile.inventory).bench:[];
   return section('My Squad','Choose your starting XI, formation and tactics.',btn('Save squad','save-squad','primary','check'))+progression()+`<div class="squad-layout">
   <div class="panel squad-field"><div class="pitch-box"><div class="pitch-line"></div><div class="pitch-circle"></div>
   ${shape(squad.formation).map((pos,i)=>{const role=formations[squad.formation][i],card=cards[i];
@@ -329,9 +337,10 @@ function squadView(){
   </div><div class="squad-metrics"><div><span>Rating</span><strong>${Math.round(cards.reduce((sum,c)=>sum+c.overall,0)/11)}</strong></div><div><span>Chemistry</span><strong>${links.reduce((sum,c)=>sum+c,0)}/33</strong></div></div>
   <p>Each player earns up to three chemistry points for their preferred position, a club link and a shared league or country.</p>
   ${btn('Auto-select XI','auto-squad','secondary','bolt')}
+  ${profile?btn('Game Plans and bench','team-page:plans'):''}
   ${starter.every(id=>!profile||profile.inventory[id])?btn('Load International XI','international-squad','secondary','shirt'):''}
   ${mayProgress()?btn('Play for Club','setup:solo','primary','play'):''}
-  </aside></div>${profile?`<section class="panel squad-reserves"><h2>Reserves</h2><div>${owned().filter(c=>!squad.ids.includes(c.id)).map(c=>playerCard(c,profile?.inventory[c.id],true)).join('')||'<p>Your collection has no reserve cards.</p>'}</div></section>`:''}`;
+  </aside></div>${profile?`<section class="panel squad-reserves"><h2>Reserves</h2><div>${bench.map(id=>playerCard(ownedCard(id)!,profile?.inventory[id],true)).join('')||'<p>Your matchday bench is empty.</p>'}</div></section>`:''}`;
 }
 function owned(){return profile?Object.keys(profile.inventory).map(ownedCard).filter((c):c is Card=>!!c):starter.map(id=>byId.get(id)!);}
 function collectionView(recruit:boolean){
@@ -480,6 +489,7 @@ function cardDetail(id:string){
     (c.clubSource?btn('Train in club colors','practice-card:'+id+':club','secondary'):'')+btn('Preview animations','sprite:'+id,'secondary'):''}
   ${screen==='recruit'&&!quantity?btn('Recruit · '+coins(price(c.rarity)),'confirm-recruit:'+id,'secondary','coin'):''}
   ${quantity?btn('Develop footballer','training:'+id,'primary','bolt')+btn('Rank Up','rank:'+id):''}${quantity>1?btn('Exchange duplicate','confirm-exchange:'+id,'secondary','coin'):''}
+  ${quantity?btn(profile?.team?.protected.includes(id)?'Allow as training material':'Protect from training','protect-card:'+id):''}
   ${screen==='recruit'||screen==='collection'?btn(compare===id?'Cancel comparison':'Compare','compare:'+id):''}</div>`,true);
 }
 function developmentView(id:string){
@@ -489,12 +499,47 @@ function developmentView(id:string){
   const names=['Pace','Shooting','Passing','Dribbling','Defending','Physical','Weak foot','Skill moves'];
   show('Develop '+card.name,`<div class="detail-grid">${playerCard(card,profile.inventory[id],true)}<div>
     <p>${card.position} · Training level ${trainingLevel(state)} / ${trainingCap(state.rank??0)} · ${state.xp} XP</p>
-    <p><strong>${trainingPoints(state)} attribute points available</strong></p>${btn('Rank Up','rank:'+id)}
+    <p><strong>${trainingPoints(state)} attribute points available</strong></p>
+    <div class="row">${btn('Add training materials','materials:'+id,'primary','bolt')}${btn('Rank Up','rank:'+id)}</div>
     <div class="stat-table">${trainings.map((key,i)=>{
       const value=key==='skills'?card.stars:key==='foot'?card.weakFoot:card.attributes[key];
       const allowed=train(base,state,key);
       return `<div><b>${value}</b><span>${names[i]}</span><button class="btn" data-act="upgrade:${id}:${key}" ${allowed?'':'disabled'} aria-label="Upgrade ${names[i]}">+1</button></div>`;
     }).join('')}</div></div></div>`,true);
+}
+function materialsView(id:string){
+  if(!profile||!profile.inventory[id])return;
+  const card=byId.get(id)!;
+  const state=profile.development[id]??untrained;
+  const choices=trainingMaterials(profile,id);
+  show('Training materials',`<form data-form="train-preview" data-card="${id}" class="team-panel">
+    <h3>${esc(card.name)}</h3><p>Level ${trainingLevel(state)} / ${trainingCap(state.rank??0)} · ${state.xp} XP</p>
+    <p>Choose up to three unused cards from the same position group. Each costs ${materialCost} coins to spend.</p>
+    <div class="bench-choices">${choices.map(({id,xp})=>{
+      const item=byId.get(id)!;
+      return `<label class="team-choice"><input type="checkbox" name="material" value="${id}">
+        <strong>${esc(item.name)}</strong><span>${item.position} · ${item.overall} OVR · up to ${xp} XP</span></label>`;
+    }).join('')||'<p>No eligible cards. Players in the starting XI, bench and protected list are kept safe.</p>'}</div>
+    <p data-training-preview aria-live="polite">Select a training card to preview XP and cost.</p>
+    <div class="row"><button class="btn primary" type="submit" disabled>Review training</button>
+      <button class="btn secondary" type="button" data-act="training:${id}">Back to development</button></div></form>`,true);
+}
+function updateMaterialPreview(form:HTMLFormElement){
+  if(!profile)return;
+  const message=form.querySelector<HTMLElement>('[data-training-preview]')!;
+  const submit=form.querySelector<HTMLButtonElement>('[type=submit]')!;
+  const materials=new FormData(form).getAll('material');
+  submit.disabled=true;
+  if(!materials.length){message.textContent='Select a training card to preview XP and cost.';return;}
+  try{
+    const preview=materialPreview(profile,form.dataset.card!,materials);
+    submit.disabled=preview.cost>profile.coins;
+    message.textContent=`+${preview.gain} XP · Level ${preview.level} · ${preview.cost} coins${submit.disabled?' · Insufficient coins':''}`;
+  }catch(err){message.textContent=err instanceof Error?err.message:'Choose eligible training cards.';}
+}
+async function saveTeamSettings(change:Record<string,unknown>){
+  const next=browserClub()?await browserConfigureTeam(change):(await api<{profile:Profile}>('team-setup',change)).profile;
+  setProfile(next,false);render();
 }
 function rankView(id:string){
   const base=byId.get(id),card=ownedCard(id);
@@ -529,10 +574,11 @@ function startOffline(config:Partial<Config>,featured?:FeaturedPlayer,local?:Loc
   closeModal();sound.init();sound.play('Kickoff');
   const athlete=config.practicePlayer?byId.get(config.practicePlayer):undefined;
   const slot=athlete?{GK:0,FB:1,CB:2,CM:6,WG:10,ST:9}[athlete.position]:-1;
-  const usesClub=Boolean((local?.season||local?.clubResult)&&squad.ids.length===11);
+  const chosen=profile?.squad??squad;
+  const usesClub=Boolean((local?.season||local?.clubResult)&&chosen.ids.length===11);
   const home=featured?{...defaultSheet,ids:starter.map((id,i)=>i==={CM:6,ST:9,WG:10}[featured.position]?featuredCardId(featured.id):id)}:
     athlete?{...defaultSheet,ids:starter.includes(athlete.id)?starter:starter.map((id,i)=>i===slot?athlete.id:id)}:
-    usesClub?{...squad,development:profile?.development}:defaultSheet;
+    usesClub?{...chosen,development:profile?.development,team:profile?teamSetup(profile.team,chosen.ids,profile.inventory):undefined}:defaultSheet;
   game=new MatchScreen(settings,sound,()=>{game=undefined;if(local?.season)screen='season';render();},config,local?.side===1?[opponentSheet,home]:[home,opponentSheet],undefined,local);
 }
 function featuredDialog(){
@@ -597,6 +643,17 @@ async function action(value:string){
   if(cmd==='settings-skills'){openSkills();return;}
   if(cmd==='reset-touch-skills'){settings.touchSkills={...defaultTouchSkills};persistSettings();openSkills();return;}
   if(cmd==='modal-close'){closeModal();return;}
+  if(cmd==='team-page'&&teamPages.includes(arg as TeamPage)){teamPage=arg as TeamPage;navigate('team');return;}
+  if(cmd==='plan-slot'&&['0','1','2'].includes(arg)){planSlot=Number(arg);render();return;}
+  if(cmd==='plan-remove'&&['0','1','2'].includes(arg)){
+    await saveTeamSettings({type:'plan',slot:Number(arg),plan:null});toast('Game Plan removed.');return;
+  }
+  if(cmd==='protect-card'&&profile?.inventory[arg]){
+    const enabled=!profile.team?.protected.includes(arg);
+    await saveTeamSettings({type:'protect',card:arg,enabled});
+    cardDetail(arg);toast(enabled?'Card protected from training.':'Training protection removed.');return;
+  }
+  if(cmd==='materials'){materialsView(arg);return;}
   if(cmd==='setup'){
     if(arg==='solo'&&!profile?.kickoff?.starter){navigate('welcome');return;}
     setupDialog(arg);return;
@@ -710,8 +767,9 @@ async function action(value:string){
     setProfile(next,false);render();rankView(arg);return;
   }
   if(cmd==='upgrade'){
-    const next=browserClub()?browserUpgrade(arg,extra as Training):(await api<{profile:Profile}>('upgrade',
-      {card:arg,field:extra,expected:profile?.development[arg]?.boosts[extra as Training]??0})).profile;
+    const field=extra as Training,expected=profile?.development[arg]?.boosts[field]??0;
+    const next=browserClub()?await browserUpgrade(arg,field,expected):(await api<{profile:Profile}>('upgrade',
+      {card:arg,field,expected})).profile;
     setProfile(next,false);render();developmentView(arg);return;
   }
   if(cmd==='compare'){compare=compare===arg?undefined:arg;closeModal();refreshCollection();return;}
@@ -738,14 +796,7 @@ async function action(value:string){
   }
   if(cmd==='save-squad'){
     if(!profile){toast('Squad selected for this browser session.');return;}
-    if(browserClub()){
-      const club=readBrowserClub()!;
-      if(!/^[\p{L}\p{N} _-]{1,24}$/u.test(squad.name))throw new Error('Choose a squad name of 1–24 characters.');
-      if(squad.ids.length!==11||new Set(squad.ids.map(id=>byId.get(id)?.playerId)).size!==11||squad.ids.some(id=>!club.inventory[id]))
-        throw new Error('Choose 11 different footballers you own.');
-      if(squad.ids.some((id,index)=>id!==club.squad.ids[index]))club.kickoff.lineupChanged=true;
-      setProfile(saveBrowserClub({...club,squad}));
-    }else setProfile((await api<{profile:Profile}>('squad',squad)).profile);
+    setProfile(browserClub()?await browserSquad(squad):(await api<{profile:Profile}>('squad',squad)).profile);
     render();toast('Squad saved.');return;
   }
   if(cmd==='reset-keys'){settings.keys={...bindings};persistSettings();openSettings('controls');return;}
@@ -797,7 +848,32 @@ document.addEventListener('submit',e=>{
   if(submit)submit.disabled=true;
   sound.init();
   void (async()=>{
-    if(kind==='setup'){
+    if(kind==='game-plan'){
+      await saveTeamSettings({type:'plan',slot:Number(form.dataset.slot),plan:{
+        name:data.get('planName'),formation:data.get('formation'),mentality:Number(data.get('mentality')),
+        width:Number(data.get('width')),depth:Number(data.get('depth')),press:Number(data.get('press')),tempo:Number(data.get('tempo'))}});
+      toast('Game Plan saved.');
+    }else if(kind==='team-bench'){
+      await saveTeamSettings({type:'bench',ids:data.getAll('reserve')});toast('Matchday bench saved.');
+    }else if(kind==='team-roles'){
+      const roles=Object.keys(roleLabels).map(key=>[key,data.get(key)]).filter(([,id])=>id);
+      await saveTeamSettings({type:'roles',roles:Object.fromEntries(roles)});
+      toast('Player roles saved.');
+    }else if(kind==='train-preview'&&profile){
+      const id=form.dataset.card!,preview=materialPreview(profile,id,data.getAll('material'));
+      if(preview.cost>profile.coins)throw new Error('You need more coins to train this footballer.');
+      show('Confirm training',`<form data-form="train-confirm" data-card="${id}" data-key="${requestId()}">
+        <p>${esc(byId.get(id)!.name)} will gain <strong>${preview.gain} XP</strong> and reach level <strong>${preview.level}</strong>.</p>
+        <p>Spend <strong>${preview.cost} coins</strong> and one copy of each of these cards.</p>
+        <ul>${preview.ids.map(id=>`<li>${esc(byId.get(id)!.name)}<input type="hidden" name="material" value="${id}"></li>`).join('')}</ul>
+        <div class="row"><button class="btn primary" type="submit">Confirm training</button>
+          <button class="btn secondary" type="button" data-act="materials:${id}">Back</button></div></form>`);
+    }else if(kind==='train-confirm'&&profile){
+      const card=form.dataset.card!,key=form.dataset.key!,materials=data.getAll('material').map(String);
+      const next=browserClub()?await browserTrainMaterials(card,materials,key):
+        (await api<{profile:Profile}>('train-materials',{card,materials,key})).profile;
+      setProfile(next,false);render();developmentView(card);toast('Training applied.');
+    }else if(kind==='setup'){
       const mode=form.dataset.kind??'kickoff';
       const career=careerState(),round=career.rounds.length,fixture=mode==='season'?schedule[round]:undefined;
       if(mode==='season'&&!fixture)throw new Error('This season has finished.');
@@ -812,6 +888,7 @@ document.addEventListener('submit',e=>{
         if(mode==='solo')setProfile((await api<{profile:Profile}>('squad',squad)).profile);
         await onlineEvent('open',{mode,config:setup});closeModal();if(mode==='private')navigate('online');
       }else{
+        if(mode==='solo')setProfile(await browserSquad(squad));
         const local:LocalPresentation={kits:[data.get('homeKit')==='alternate',data.get('awayKit')==='alternate']};
         if(mode==='solo'&&browserClub())local.clubResult=(state,active,matchId)=>{
           const result=browserResult(state,active,matchId);
@@ -852,6 +929,11 @@ document.addEventListener('input',e=>{
 });
 document.addEventListener('change',e=>{
   const target=e.target as HTMLSelectElement;
+  if(target.name==='material'&&target.form?.dataset.form==='train-preview')updateMaterialPreview(target.form);
+  if(target.hasAttribute('data-plan-formation')&&Object.hasOwn(formations,target.value)){
+    const preview=document.querySelector('[data-plan-preview]');
+    if(preview)preview.innerHTML=planPitch(target.value as Formation);
+  }
   if(target.hasAttribute('data-academy-decision')){
     const preview=document.querySelector('[data-academy-preview]');if(preview)preview.innerHTML=academyDecision(Number(target.value));
   }

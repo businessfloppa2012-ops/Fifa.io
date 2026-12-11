@@ -36,13 +36,13 @@ export function offsideDiagram(review:OffsideReview){
 }
 
 const shown=new Set(['Goal','Offside','Indirect free kick','Free kick','Penalty','Penalty taken','Penalty scored','Penalty saved','Penalty missed','Yellow card','Red card',
-  'Throw-in','Goal kick','Corner','Half-time','Extra time','Extra-time interval','Full-time','Shootout victory','Save','Advantage','Woodwork']);
+  'Throw-in','Goal kick','Corner','Half-time','Extra time','Extra-time interval','Full-time','Shootout victory','Save','Advantage','Woodwork','Substitution']);
 export function matchTimeline(s:Snapshot){
   const items=s.events.filter(event=>shown.has(event.type));
   return `<div class="final-score"><span>${esc(team(s,0))}</span><strong>${s.score.join(' : ')}</strong><span>${esc(team(s,1))}</span></div>
     ${items.length?`<ol class="match-events">${items.map(event=>`<li><time>${event.minute??'–'}′</time>
       <div><strong>${esc(event.type)}</strong><small>${esc([team(s,event.team),event.player].filter(Boolean).join(' · '))}</small>
-      ${event.decision?.reason?`<p>${esc(event.decision.reason)}</p>`:''}
+      ${event.decision?.reason||event.type==='Substitution'&&event.detail?`<p>${esc(event.decision?.reason??event.detail)}</p>`:''}
       ${event.decision?.review?`<details><summary>View the moment of the pass</summary>${offsideDiagram(event.decision.review)}</details>`:''}</div>
     </li>`).join('')}</ol>`:'<p>The match timeline is empty.</p>'}`;
 }

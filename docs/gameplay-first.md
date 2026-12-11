@@ -17,7 +17,27 @@ The supplied SVGs and the design index guided interface placement. The research 
 | Opposition AI | Candidates for a pass are checked against visible defenders along the lane. The carrier keeps advancing when there is no reasonable outlet. Across sixty seeded 60-second CPU matches, combined shots averaged 3.50 per match after the change, up from 0.28. Overall pass completion rose from 34% to 88% in those simulations. |
 | Progression | Existing storage, pack odds, club currencies, upgrades and reward formula remain compatible. Live club progression still uses browser-local saves. The database-backed path is covered by isolated local tests. |
 
-Remaining scope includes Game Plans beyond the current tactic selection, substitutions, training materials, expanded identity art, keeper punch and smother clips, and fuller IFAB infringement and replay coverage. Physical iOS and Android performance and OS-level callouts require hardware testing.
+The first-visit UI now exposes its interactive controls after the capabilities and saved-profile requests settle. A delayed-response regression test caught the navigation race and verifies that first-time club creation works on all three browser engines. The request is time bounded so offline play can remain accessible if service discovery fails.
+
+## Local measurements
+
+- The 20-match simulation benchmark measured 3.56 ms p95 for each batch of match ticks and a mean snapshot size of 1,177 bytes.
+- Three contacts in Chromium touch emulation exercised movement, sprint and a charged shot. The shot was cancelled safely. A subsequent sprint stayed down for 10.5 seconds with movement and cleared on release with an empty document selection.
+- Twenty synthetic joystick events in Chromium emulation reached the local simulation with a 17.6 ms p95 on the Windows test host. This measures callback-to-simulation time within the browser, with hardware touch latency outside the measurement.
+- In a brief Practice Arena run, Chromium averaged 60.0 FPS on desktop, 60.1 in phone emulation and 60.0 in tablet emulation. Windows WebKit averaged 40.7 FPS on desktop, 58.8 in phone emulation and 33.2 in tablet emulation. These are single-host samples with low graphics, and hardware performance remains unverified.
+- The asset verifier found 24 illustrated identities using 72 atlases with 336 source poses, and 260 existing procedural identities. The new keeper clips use the procedural sprite renderer.
+
+## Live release
+
+Render deployed commit `1ab22daa7349dda33abe9e7ec5ef1dc4e7163522` on December 10, 2026 local time. The public health endpoint reported that build, the versioned bundle returned immutable cache headers, and filtered application logs showed no error entries during the smoke tests.
+
+The production build passed 42 unit checks and 32 Playwright checks across Chromium, Firefox and WebKit. Another 28 cases were skipped by their existing browser-specific markers.
+
+Independent public browser checks reached full time in a private match with the same 0–0 score on both clients. A second scenario used an isolated local club to claim the starter squad, finish a club match, claim a voucher, open a draft and a coin pack, and verify persistence after reload. A third scenario charged a penalty and verified that the event appeared in the match timeline. WebKit phone layout stayed within its 390 CSS pixel viewport.
+
+The workspace output folder `gameplay-review` includes before and after home captures, phone home, native-emulated touch, live match, penalty, and a local keeper practice clip. Live cloud saves and ranked matchmaking remain disabled. No release-time database migration was needed.
+
+The [squad management revision](squad-management.md) follows this release. Expanded identity art, keeper punch and smother clips, and fuller IFAB infringement and replay coverage remain open. Physical iOS and Android performance and OS-level callouts require hardware testing.
 
 ## References
 

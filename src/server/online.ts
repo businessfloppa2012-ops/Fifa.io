@@ -7,6 +7,7 @@ import {packState} from '../shared/wire.ts';
 import type {Config,Input,Sheet,Side} from '../shared/match.ts';
 import {matchDurations} from '../shared/tempo.ts';
 import type {Actor,Store} from './store.ts';
+import type {TeamCommand} from '../shared/team.ts';
 
 type Mode='private'|'casual'|'ranked'|'solo';
 type Seat={name:string;actor?:Actor;token:string;socket?:Socket;last:number;input:Input;edges:Input[];ready:boolean;sheet:Sheet;limited:{start:number;count:number};joined:number;queueAt:number};
@@ -154,6 +155,19 @@ export function installOnline(io:Server,store:Store|undefined,resolve:(cookie:st
       if(!m?.seat||m.room.mode!=='private'||(m.room.game&&!m.room.finished))return {error:'Ready is available in a private lobby.'};
       m.seat.ready=!m.seat.ready;lobby(m.room);
       if(m.room.seats[1]&&m.room.seats.every(s=>s?.socket&&s.ready))start(m.room);
+    }));
+    socket.on('team-command',act(socket,async(p,actor)=>{
+      const m=membership.get(socket.id),game=m?.room.game,side=m?.side;
+      if(!game||side===undefined||!m?.seat||m.room.finished||m.seat.actor&&m.seat.actor.id!==actor?.id)
+        return {error:'Team changes require an active player seat.'};
+      const {type,slot,out,incoming}=p;
+      const command:TeamCommand|undefined=type==='plan'&&typeof slot==='number'&&Number.isInteger(slot)?{type,slot}:
+        type==='cancel-sub'&&typeof out==='number'&&Number.isInteger(out)?{type,out}:
+        type==='sub'&&typeof out==='number'&&Number.isInteger(out)&&typeof incoming==='string'?{type,out,incoming}:undefined;
+      if(!command)return {error:'Choose a valid team change.'};
+      try{game.manageTeam(side,command);}
+      catch(error){return {error:(error as Error).message};}
+      return {team:game.teamView(side)};
     }));
     socket.on('leave',(_data,cb)=>{detach(socket,true);if(typeof cb==='function')cb({ok:true});});
     socket.on('ping-time',(_data,cb)=>{if(typeof cb==='function')cb({ok:true});});

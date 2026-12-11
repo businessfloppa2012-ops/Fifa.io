@@ -1,6 +1,8 @@
 import {test,expect} from '@playwright/test';
 import type {Page} from '@playwright/test';
 import type {Input} from '../src/shared/match.ts';
+import {kickoffCards,kickoffLineup} from '../src/shared/kickoff.ts';
+import {byId} from '../src/shared/roster.ts';
 
 type Diagnostics={phase:string;selected:number;x:number;y:number;vx:number;vy:number;owner:number;input:Input;charge:string|null;
   power:number;shots:number;passes:number;action:string;ack:number;paused:boolean};
@@ -380,6 +382,68 @@ test('Quick Start and Skip reach the starter squad, and the skill editor retains
   await openSkills();
   await expect(page.getByRole('combobox',{name:'Swipe right',exact:true})).toHaveValue('rainbow');
 });
+test('a phone-sized clubhouse saves a plan and spends a reserve only after review',async({page,browserName})=>{
+  test.skip(browserName==='firefox','Phone-sized club flow covered on Chromium and WebKit');
+  await page.setViewportSize({width:390,height:844});
+  await page.route('**/api/capabilities',route=>route.fulfill({json:{online:true,progression:false,ranked:false,version:'test'}}));
+  await page.goto('/?controls=1');
+  await page.getByRole('button',{name:'Guest Club profile'}).click();
+  await page.getByRole('button',{name:'Create local club'}).click();
+  await page.getByRole('button',{name:'Open starter pack'}).click();
+  await page.getByRole('button',{name:'Build Team'}).click();
+  await page.getByRole('button',{name:'Game Plans and bench'}).click();
+  await page.getByLabel('Plan name').fill('Late push');
+  await page.getByLabel('Game Plan formation').selectOption('4-2-4');
+  await page.getByRole('button',{name:'Save Game Plan'}).click();
+  await expect(page.getByRole('button',{name:'Late push',exact:true})).toBeVisible();
+  const overflow=await page.evaluate(()=>Array.from(document.querySelectorAll<HTMLElement>('body *')).filter(el=>
+    el.getBoundingClientRect().right>innerWidth+.5).map(el=>[el.tagName,el.className,Math.round(el.getBoundingClientRect().right)]));
+  expect(overflow).toEqual([]);
+  const keeper=byId.get(kickoffLineup[0])!;
+  const reserve=kickoffCards.map(id=>byId.get(id)!).find(c=>c.position==='GK'&&c.id!==keeper.id)!;
+  await page.getByRole('button',{name:'Bench',exact:true}).click();
+  await page.getByRole('checkbox',{name:new RegExp(reserve.name)}).uncheck();
+  await page.getByRole('button',{name:'Save bench'}).click();
+  await expect(page.getByText('Matchday bench saved.',{exact:true})).toBeVisible();
+  await page.reload();
+  await tab(page,'Club').click();
+  await page.getByRole('button',{name:'Game Plans and bench'}).click();
+  await expect(page.getByLabel('Game Plan formation')).toHaveValue('4-2-4');
+  await page.getByRole('button',{name:'Back to My Team'}).click();
+  await page.getByRole('button',{name:'Play for Club'}).click();
+  await page.getByLabel('Match length').selectOption('30');
+  await page.getByRole('button',{name:'Start match'}).click();
+  await expect.poll(async()=>(await state(page)).phase).toBe('In play');
+  await page.getByRole('button',{name:'Team',exact:true}).click();
+  await page.getByRole('button',{name:/Late push 4-2-4/}).click();
+  await expect(page.getByText('Current formation')).toContainText('4-2-4');
+  await page.getByRole('button',{name:'Queue substitution'}).click();
+  const feedback=page.locator('[data-team-feedback]');
+  await expect(feedback).toContainText('Substitution queued');
+  await page.getByRole('button',{name:'Cancel',exact:true}).click();
+  await expect(feedback).toContainText('Substitution cancelled');
+  await page.getByRole('button',{name:'Back to match'}).click();
+  await page.getByRole('button',{name:'Pause or open match menu'}).click();
+  await page.locator('.match-dialog').getByRole('button',{name:'Leave match'}).click();
+  await tab(page,'Club').click();
+  await page.getByRole('navigation',{name:'Club pages'}).getByRole('button',{name:'Players',exact:true}).click();
+  const collection=page.locator('#card-results');
+  const card=page.getByRole('button',{name:'Develop footballer'});
+  await page.getByPlaceholder('Player or club').fill(keeper.name);
+  await collection.getByRole('button',{name:new RegExp(keeper.name)}).click();
+  await card.click();
+  await page.getByRole('button',{name:'Add training materials'}).click();
+  await page.getByRole('checkbox',{name:new RegExp(reserve.name)}).check();
+  await expect(page.locator('[data-training-preview]')).toContainText('50 coins');
+  await page.getByRole('button',{name:'Review training'}).click();
+  await expect(page.getByRole('dialog')).toContainText(reserve.name);
+  await page.getByRole('button',{name:'Confirm training'}).click();
+  await expect(page.getByText('Training applied.',{exact:true})).toBeVisible();
+  await expect(page.getByRole('dialog')).toContainText(/Level|level/);
+  await page.getByRole('button',{name:'Close dialog'}).click();
+  await page.getByPlaceholder('Player or club').fill(reserve.name);
+  await expect(collection.getByRole('button',{name:new RegExp(reserve.name)})).toHaveCount(0);
+});
 test('two isolated browsers join a private room, synchronize, spectate, and resume a seat',async({browser})=>{
   const [a,b,c]=await Promise.all([browser.newContext(),browser.newContext(),browser.newContext()]);
   const [host,away,watch]=await Promise.all([a.newPage(),b.newPage(),c.newPage()]);
@@ -442,11 +506,26 @@ test('a complete server-run club match grants XP and records the score',async({p
   await page.getByRole('button',{name:'Create guest club'}).click();
   await page.getByRole('button',{name:'Open starter pack'}).click();
   await page.getByRole('button',{name:'Build Team'}).click();
+  await page.getByRole('button',{name:'Game Plans and bench'}).click();
+  await page.getByLabel('Plan name').fill('Press high');
+  await page.getByLabel('Game Plan formation').selectOption('4-3-3 Attack');
+  await page.getByRole('button',{name:'Save Game Plan'}).click();
+  await expect(page.getByRole('button',{name:'Press high',exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'Player roles'}).click();
+  await page.getByRole('combobox',{name:'Penalties',exact:true}).selectOption(kickoffLineup[6]);
+  await page.getByRole('button',{name:'Save roles'}).click();
+  await expect(page.getByText('Player roles saved.',{exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'Back to My Team'}).click();
   await page.getByRole('button',{name:'Play for Club'}).click();
   await page.getByLabel('Match length').selectOption('30');
   await page.getByRole('button',{name:'Start match'}).click();
   await expect(page.locator('.field-canvas')).toBeVisible();
   await expect.poll(()=>page.locator('.match-score strong').textContent()).not.toEqual('00:00');
+  await page.getByRole('button',{name:'Team',exact:true}).click();
+  await page.getByRole('button',{name:/Press high 4-3-3 Attack/}).click();
+  await expect(page.locator('[data-team-feedback]')).toHaveText('Game Plan updated.');
+  await expect(page.getByText('Current formation')).toContainText('4-3-3 Attack');
+  await page.getByRole('button',{name:'Back to match'}).click();
   // Exercise several lanes for longer than the 3-second activity requirement.
   // A single straight run can stall at a touchline or against a defender.
   for(const key of ['KeyD','KeyS','KeyA','KeyW','KeyD','KeyS']){

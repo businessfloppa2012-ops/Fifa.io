@@ -118,3 +118,29 @@
 .match-earnings dl{margin:0;display:grid;gap:4px}
 .match-earnings dl>div{display:flex;justify-content:space-between;font-size:12px}
 .match-earnings dd{margin:0;color:#ffe0a2}
+.team-tabs {display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}
+.team-tabs .btn {min-height:44px}
+.team-panel {padding:clamp(12px,3vw,22px);min-width:0}
+.team-panel > p {margin:8px 0 14px}
+.team-panel h2,.team-panel h3 {margin-top:0}
+.gameplan-layout {display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:14px;align-items:start}
+.gameplan-preview {min-height:0;aspect-ratio:4/5;max-height:440px}
+.gameplan-preview span {position:absolute;top:var(--sy);left:var(--sx);transform:translate(-50%,-50%);background:#112933;color:#f3fff8;border:1px solid #9ae3cf;border-radius:3px;padding:4px 6px;font-size:12px;font-weight:750}
+.bench-choices {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,228px),1fr));gap:8px;margin:12px 0;max-height:320px;overflow:auto}
+.team-choice {display:grid;grid-template-columns:18px minmax(0,1fr);column-gap:8px;align-items:center;min-height:48px;padding:6px 8px;border:1px solid #58878e;border-radius:4px;cursor:pointer}
+.team-choice input {grid-row:1/3;width:16px;height:16px;margin:0;accent-color:#6edfc3}
+.team-choice strong {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.team-choice span {grid-column:2;color:var(--muted);font-size:12px}
+.team-match-dialog {width:min(540px,100%);overscroll-behavior:contain}
+.team-match-dialog h3 {margin:16px 0 5px}
+.team-match-dialog .form-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+.team-match-dialog .form-grid .btn {grid-column:1/-1}
+.team-match-dialog select {width:100%;min-width:0}
+.team-match-plans button {min-height:42px}
+.team-match-plans small {display:block}
+.pending-sub {display:flex;align-items:center;justify-content:space-between;gap:8px}
+@media (max-width:700px) {
+  .team-heading {flex-wrap:wrap}
+  .gameplan-layout {grid-template-columns:minmax(0,1fr)}
+  .gameplan-preview {max-width:420px}
+}

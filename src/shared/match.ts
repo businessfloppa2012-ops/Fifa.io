@@ -1,4 +1,4 @@
-import {byId, chemistry, clubs, formations, roster, starter, tactics} from './roster.ts';
+import {byId, chemistry, chemistryAt, clubs, formations, roster, starter, tactics} from './roster.ts';
 import type {Card, Formation, Position, Tactic} from './roster.ts';
 import {gameplayProfiles} from './tempo.ts';
 import type {ChargeKind,Gameplay} from './tempo.ts';
@@ -15,6 +15,8 @@ import {boundaryCrossing,isSetPiece} from './match-rules.ts';
 import type {OffsideReview,RefereeDecision,RestartView,SetPiecePhase} from './match-rules.ts';
 import {diveDuration,keeperVolumes,sweptContact} from './keeper.ts';
 import type {KeeperDive,Point3} from './keeper.ts';
+import {substitutionLimit,substitutionWindows} from './team.ts';
+import type {GamePlan,MatchTeamView,SetRole,TeamCommand,TeamSetup} from './team.ts';
 export type {Gameplay} from './tempo.ts';
 
 export const FIELD = {w:1260,h:816,mouth:164,bar:35,boxDepth:182,boxHalfWidth:222,sixDepth:60,sixHalfWidth:100,penalty:120,centerRadius:100};
@@ -34,10 +36,10 @@ type Vec = {x:number;y:number};
 type KeeperStart=Vec&{dive?:KeeperDive};
 export interface Config {seconds:number;difficulty:number;classic:boolean;practice:boolean;local:boolean;teams:[number,number];weather:'Clear'|'Rain'|'Snow';stadium:'Night Park'|'Sunset Bowl'; offside:boolean; fouls:boolean; assist:boolean; passing?:PassingAssist; shooting?:PassingAssist; gameplay:Gameplay;practicePlayer?:string;practicePalette?:'club'|'national';shootout?:boolean;knockout?:boolean;practiceRestart?:SetPiecePhase;practiceDefense?:boolean;}
 export const defaultConfig: Config = {seconds:360,difficulty:1,classic:true,practice:false,local:false,teams:[0,1],weather:'Clear',stadium:'Night Park',offside:true,fouls:true,assist:true,gameplay:'Authentic'};
-export interface Sheet {formation:Formation;tactic:Tactic;ids:string[];development?:Record<string,Development>;}
+export interface Sheet {formation:Formation;tactic:Tactic;ids:string[];development?:Record<string,Development>;team?:TeamSetup;}
 export const defaultSheet: Sheet = {formation:'4-3-3',tactic:'Balanced',ids:starter};
 export const opponentSheet:Sheet={...defaultSheet,ids:internationalAway};
-interface Player extends Vec {id:number; card:Card; role:Position; team:Side; vx:number; vy:number; dx:number; dy:number; home:Vec; stamina:number; action:Action; anim:number; cooldown:number; yellow:number; out:boolean; chem:number;contact:number;stride:number;dive?:KeeperDive;}
+interface Player extends Vec {id:number; card:Card; role:Position; team:Side; vx:number; vy:number; dx:number; dy:number; home:Vec; stamina:number; action:Action; anim:number; cooldown:number; yellow:number; out:boolean; chem:number;contact:number;stride:number;dive?:KeeperDive;enteredAt:number;}
 interface Ball extends Vec {z:number;vx:number;vy:number;vz:number;spin:number;owner:number;last:number;lock:number;}
 interface Stats {poss:number;shots:number;target:number;passes:number;complete:number;tackles:number;saves:number;fouls:number;xg:number;}
 export interface MatchEvent {tick:number;minute?:number;type:string;team:Side;player?:string;assist?:string;score:[number,number];card?:string;number?:number;position?:Position;ownGoal?:boolean;detail?:string;decision?:RefereeDecision;}
@@ -46,7 +48,12 @@ export interface Snapshot {
   tick:number; phase:Phase; clock:number; half:number; score:[number,number]; players:ViewPlayer[];
   ball:Pick<Ball,'x'|'y'|'z'|'owner'>; selected:[number,number]; stats:[Stats,Stats]; events:MatchEvent[];
   power:[number,number]; charge?:[ChargeKind|null,ChargeKind|null]; tactics:[Tactic,Tactic]; ack:[number,number]; config:Config; restart?:RestartView; shootout?:ShootoutView; keeperCountdown?:number;penaltyLive?:Side;
+  management?:[MatchTeamView|null,MatchTeamView|null];
+  appearances?:{card:string;team:Side;role:Position;out:boolean;share:number}[];
 }
+type Replaced={card:string;role:Position;enteredAt:number;leftAt:number};
+type MatchTeam={setup:TeamSetup;base:Formation;formation:Formation;active:number|null;tune?:GamePlan;
+  bench:Card[];pending:Map<number,string>;used:number;windows:number;lastWindow:number;replaced:Replaced[]};
 const MID = {x:FIELD.w/2,y:FIELD.h/2};
 const stats = ():Stats => ({poss:0,shots:0,target:0,passes:0,complete:0,tackles:0,saves:0,fouls:0,xg:0});
 export const clamp = (n:number,a:number,b:number) => Math.min(b,Math.max(a,n));
@@ -70,9 +77,12 @@ const footwork = {
 export function getClub(config:Config, side:Side) {return clubs[config.teams[side]] ?? clubs[side];}
 
 export function shape(formation: Formation): Vec[] {
-  const rows = formation.split('-').map(Number);
-  return [{x:.065,y:.5}, ...rows.flatMap((count,row) => Array.from({length:count},(_,i) =>
+  const rows=formation.split(' ')[0].split('-').map(Number);
+  const positions=[{x:.065,y:.5}, ...rows.flatMap((count,row) => Array.from({length:count},(_,i) =>
     ({x:mix(.23,.79,row/(rows.length-1)),y:(i+1)/(count+1)})))];
+  if(formation==='4-3-3 Attack')positions[6].x+=.093;
+  if(formation==='4-3-3 Holding')positions[6].x-=.093;
+  return positions;
 }
 export class Match {
   config: Config;
@@ -116,6 +126,8 @@ export class Match {
   private practiceFeed?:{player:number;at:number};
   private runs: [({id:number;expires:number;start:number;curve:number}|undefined),({id:number;expires:number;start:number;curve:number}|undefined)] = [undefined,undefined];
   private seed: number;
+  private management:[MatchTeam|null,MatchTeam|null]=[null,null];
+  private stoppage=0;
 
   constructor(config: Partial<Config> = {}, sheets?: [Sheet,Sheet], human?: [boolean,boolean], seed = 0x861c) {
     this.config = {...defaultConfig,...config};
@@ -133,9 +145,19 @@ export class Match {
       return spots.map((spot,i):Player => {
         const home = {x:FIELD.w*(team ? 1-spot.x : spot.x),y:FIELD.h*spot.y};
         return {...home,home,id:team*11+i,team,card:cards[i],role:formations[sheet.formation][i],vx:0,vy:0,dx:team?-1:1,dy:0,
-          stamina:100,action:'run',anim:0,cooldown:0,yellow:0,out:false,chem:links[i],contact:0,stride:0};
+          stamina:100,action:'run',anim:0,cooldown:0,yellow:0,out:false,chem:links[i],contact:0,stride:0,enteredAt:0};
       });
     });
+    if(!this.config.practice&&!this.config.shootout){
+      for(const side of [0,1] as const){
+        const sheet=selectedSheets[side],setup=sheet.team;
+        if(!setup)continue;
+        const bench=setup.bench.flatMap(id=>{
+          const card=byId.get(id);return card?[developed(card,sheet.development?.[id])]:[];
+        });
+        this.management[side]={setup,base:sheet.formation,formation:sheet.formation,active:null,bench,pending:new Map(),used:0,windows:0,lastWindow:-1,replaced:[]};
+      }
+    }
     if(this.config.shootout){
       this.shootout={turn:0,results:[[],[]]};
       this.beginShootoutKick();
@@ -158,6 +180,76 @@ export class Match {
         Object.assign(featured,{x:FIELD.w*.57,y:featured.role==='WG'?FIELD.h*.76:MID.y});
         Object.assign(this.ball,{x:featured.x+8,y:featured.y});this.acquire(featured);
       }
+    }
+  }
+  teamView(side:Side):MatchTeamView|null{
+    const state=this.management[side];
+    return state?{formation:state.formation,active:state.active,plans:state.setup.plans.map(plan=>plan&&({name:plan.name,formation:plan.formation})),
+      bench:state.bench.map(c=>c.id),pending:[...state.pending].map(([out,incoming])=>({out,incoming})),
+      used:state.used,windows:state.windows,captain:this.rolePlayer(side,'captain')?.card.id}:null;
+  }
+  manageTeam(side:Side,command:TeamCommand){
+    const state=this.management[side];
+    if(!state||this.phase==='Full-time'||this.shootout)throw new Error('Team changes are unavailable in this match.');
+    if(command.type==='plan'){
+      const plan=state.setup.plans[command.slot];
+      if(!plan&&command.slot!==-1)throw new Error('That Game Plan is unavailable.');
+      const formation=plan?.formation??state.base;
+      if(state.formation!==formation)this.setShape(side,formation);
+      state.formation=formation;state.active=plan?command.slot:null;state.tune=plan??undefined;
+      return;
+    }
+    if(command.type==='cancel-sub'){state.pending.delete(command.out);return;}
+    const player=this.players[command.out],incoming=state.bench.find(c=>c.id===command.incoming);
+    if(!player||player.team!==side||player.out||!incoming||(player.role==='GK')!==(incoming.position==='GK'))
+      throw new Error('Choose an eligible starter and reserve.');
+    if(state.used+state.pending.size>=substitutionLimit&&!state.pending.has(player.id))throw new Error('All five substitutions are allocated.');
+    const currentWindow=state.lastWindow===this.stoppage&&this.phase!=='In play';
+    if(state.windows>=substitutionWindows&&!currentWindow&&this.phase!=='Half-time')throw new Error('No substitution windows remain before the next interval.');
+    if([...state.pending].some(([out,id])=>id===incoming.id&&out!==player.id))throw new Error('That reserve is already queued.');
+    state.pending.set(player.id,incoming.id);
+    if(this.phase!=='In play'&&!this.setPiece?.view.ready)this.applySubstitutes();
+  }
+  private rolePlayer(side:Side,role:SetRole){
+    const designated=this.management[side]?.setup.roles[role];
+    return designated?this.players.find(p=>p.team===side&&!p.out&&p.card.id===designated):undefined;
+  }
+  private setShape(side:Side,formation:Formation){
+    const start=side*11,keeper=this.players[start],unused=this.players.slice(start+1,start+11);
+    const ordered=[keeper],positions=shape(formation),roles=formations[formation];
+    for(let i=1;i<positions.length;i++){
+      const spot=positions[i],role=roles[i],home={x:FIELD.w*(side?1-spot.x:spot.x),y:FIELD.h*spot.y};
+      const fit=(p:Player)=>dist(p.home,home)+(p.card.position===role?0:p.card.secondary.includes(role)?90:185);
+      unused.sort((a,b)=>fit(a)-fit(b));
+      const p=unused.shift()!;p.home=home;p.role=role;ordered.push(p);
+    }
+    const links=chemistry(ordered.map(p=>p.card),formation);
+    ordered.forEach((p,i)=>{p.chem=links[i];});
+  }
+  private applySubstitutes(){
+    for(const side of [0,1] as const){
+      const state=this.management[side];
+      if(!state?.pending.size)continue;
+      const interval=this.phase==='Half-time'||this.elapsed===0;
+      if(!interval&&state.lastWindow!==this.stoppage&&state.windows>=substitutionWindows){state.pending.clear();continue;}
+      let changed=false;
+      for(const [out,id] of state.pending){
+        const p=this.players[out],index=state.bench.findIndex(c=>c.id===id);
+        if(p.out||index<0||state.used>=substitutionLimit)continue;
+        const [card]=state.bench.splice(index,1);
+        state.replaced.push({card:p.card.id,role:p.role,enteredAt:p.enteredAt,leftAt:this.elapsed});
+        const name=p.card.name;
+        Object.assign(p,{card,enteredAt:this.elapsed,stamina:100,vx:0,vy:0,action:'run',anim:0,cooldown:0,yellow:0,contact:0,stride:0,dive:undefined});
+        state.used++;changed=true;
+        this.event('Substitution',side,p);this.events.at(-1)!.detail=`${card.name} replaces ${name}.`;
+      }
+      if(changed&&!interval&&state.lastWindow!==this.stoppage){state.windows++;state.lastWindow=this.stoppage;}
+      if(changed){
+        const players=this.players.filter(p=>p.team===side&&!p.out);
+        const links=chemistryAt(players.map(p=>p.card),players.map(p=>p.role));
+        players.forEach((p,i)=>{p.chem=links[i];});
+      }
+      state.pending.clear();
     }
   }
 
@@ -213,6 +305,7 @@ export class Match {
   }
   private begin(phase:Phase,team:Side,spot:Vec,seconds=.62) {
     if(this.advantage){const foul=this.advantage;this.advantage=undefined;this.caution(this.players[foul.offender],foul.reason);}
+    if(!(phase==='Kickoff'&&this.phase==='Goal'))this.stoppage++;
     this.phase=phase; this.restart={phase,team,spot}; this.dead=seconds;
     this.restartContact=undefined;this.penaltyFlight=undefined;this.keeperHolding=-1;this.wallJump=undefined;
     for(const p of [this.players[0],this.players[11]])if(p.dive){p.dive=undefined;p.anim=0;p.action='run';}
@@ -224,6 +317,7 @@ export class Match {
     this.runs=[undefined,undefined];
     this.pressers=[-1,-1];
     this.restartGrace=0;
+    if(!this.shootout)this.applySubstitutes();
     if (phase === 'Kickoff') {
       for (const p of this.players) {
         Object.assign(p,p.home,{vx:0,vy:0,action:'run',anim:0});
@@ -265,8 +359,11 @@ export class Match {
     const {kind,side,spot}=piece.view,sign=side?-1:1;
     const eligible=this.players.filter(p=>!p.out&&p.team===side)
       .sort((a,b)=>Number(a.role==='GK')-Number(b.role==='GK')||b.card.attributes.SHO-a.card.attributes.SHO);
+    const role=kind==='Penalty'?'penalty':kind==='Corner'?((spot.y<MID.y)!==(side===1)?'leftCorner':'rightCorner'):
+      kind==='Free kick'||kind==='Offside'||kind==='Indirect free kick'?(Math.abs((side?0:FIELD.w)-spot.x)<345?'shortFree':'longFree'):undefined;
     const taker=this.shootout?eligible[this.shootout.results[side].length%eligible.length]:
-      kind==='Goal kick'?this.players[side*11]:kind==='Penalty'?eligible.find(p=>p.role!=='GK'):this.closest(side,spot);
+      kind==='Goal kick'?this.players[side*11]:(role&&this.rolePlayer(side,role))||
+      (kind==='Penalty'?eligible.find(p=>p.role!=='GK'):this.closest(side,spot));
     if(!taker)return false;
     piece.view={...piece.view,taker:taker.id,ready:true};
     if(this.shootout)this.shootout={...this.shootout,taker:taker.id};
@@ -763,6 +860,8 @@ export class Match {
     const ai=!this.human[p.team], difficulty=ai ? this.config.difficulty : 3;
     const profile=gameplayProfiles[this.config.gameplay];
     const plan=this.plans[p.team];
+    const tune=this.management[p.team]?.tune;
+    const pressing=tune?.press??0;
     const press=Boolean(this.input[p.team].bits&buttons.press);
     const enemyGoal={x:p.team?0:FIELD.w,y:MID.y};
     const gap=dist(p,b);
@@ -803,7 +902,7 @@ export class Match {
         this.strike(p,difficulty>=4&&!nearMarker?'finesse':'shot',.57+(nearMarker?.06:.12),{...emptyInput,x:direction,y:(this.random()-.5)*(difficulty===0?1.28:.84)});
         return;
       }
-      if(this.held>.72&&this.tick%(think+7)===p.id%(think+7)&&(this.held>3.4||nearMarker)){
+      if(this.held>.72&&this.tick%(think+7)===p.id%(think+7)&&(this.held>3.4-(tune?.tempo??0)*.8||nearMarker)){
         const option=this.botOutlet(p,direction,Boolean(nearMarker));
         if(option){
           const leading=difficulty>=3&&option.lane>40&&(option.mate.vx*direction)>18&&(option.mate.x-p.x)*direction>56;
@@ -823,7 +922,7 @@ export class Match {
         y:clamp(p.home.y+run.curve*56*Math.sin(progress*Math.PI),24,FIELD.h-24)}),true);
       return;
     }
-    if (!mine && p.id===nearest && (gap < (ai ? profile.pressReach+difficulty*13 : 110) || press)) {
+    if (!mine && p.id===nearest && (gap < (ai ? profile.pressReach+difficulty*13 : 110)+pressing*24 || press)) {
       if(!owner){
         this.drive(p,delta(p,b),press&&gap>45&&p.stamina>18);
         return;
@@ -832,18 +931,19 @@ export class Match {
       const slow=Math.hypot(owner.vx,owner.vy)<17;
       const exposed=dist(b,owner)>17.5&&this.held>.48;
       const window=(this.tick+p.id*13)%interval;
-      const committing=(press||ai)&&(exposed||this.held>(slow?1.05:2.4)-difficulty*.14)&&window<19;
+      const committing=(press||ai||pressing===1)&&(exposed||this.held>(slow?1.05:2.4)-difficulty*.14)&&window<19+pressing*5;
       const distance=committing?14:ai?32-difficulty*1.8:46;
       const approach=unit({x:p.x-owner.x-direction*9,y:p.y-owner.y});
       const target={x:owner.x+approach.x*distance+(committing?b.vx*.021:0),y:owner.y+approach.y*distance+(committing?b.vy*.021:0)};
       const error=dist(p,target);
-      this.drive(p,error>4?delta(p,target):{x:0,y:0},(press||difficulty>=3)&&gap>64&&p.stamina>20,false,delta(p,b));
+      this.drive(p,error>4?delta(p,target):{x:0,y:0},(press||difficulty>=3||pressing===1)&&gap>64&&p.stamina>20,false,delta(p,b));
       if(committing&&gap<21&&p.cooldown<=0)this.tackle(p,false,false);
       return;
     }
     const shift=(b.x-MID.x)*(mine?.55:.36);
-    const planX=plan==='Low Block'?-52:plan==='High Press'?54:plan==='Counterattack'?(mine?30:-35):0;
-    const spread=plan==='Wing Play'?1.21:1;
+    const baseX=plan==='Low Block'?-52:plan==='High Press'?54:plan==='Counterattack'?(mine?30:-35):0;
+    const planX=baseX+(tune?.depth??0)*48+(tune?.mentality??0)*21;
+    const spread=(plan==='Wing Play'?1.21:1)*(1+(tune?.width??0)*.16);
     const depth=MID.x+(p.home.x-MID.x)*.59+shift+direction*(mine?-108+planX:-275+planX/2+p.chem*3);
     const x=mine?direction*Math.min(depth*direction,this.attackLine(p.team)-7):depth;
     const far=mine?58:76,focus=owner??b;
@@ -1206,12 +1306,18 @@ export class Match {
     return true;
   }
   snapshot():Snapshot {
+    const management=this.management.some(Boolean)?[this.teamView(0),this.teamView(1)] as Snapshot['management']:undefined;
+    const appearances=this.phase==='Full-time'&&this.management.some(state=>state?.used)?([0,1] as const).flatMap(team=>{
+      const state=this.management[team],time=this.elapsed||1;
+      return [...this.players.filter(p=>p.team===team).map(p=>({card:p.card.id,team,role:p.role,out:p.out,share:(time-p.enteredAt)/time})),
+        ...(state?.replaced??[]).map(p=>({card:p.card,team,role:p.role,out:false,share:(p.leftAt-p.enteredAt)/time}))].filter(p=>p.share>0);
+    }):undefined;
     return {tick:this.tick,phase:this.phase,half:this.half,clock:Math.min(this.half>2?7200:5400,this.elapsed*5400/this.config.seconds),score:[...this.score],
       players:this.players.map(p=>({id:p.id,team:p.team,role:p.role,card:p.card.id,x:p.x,y:p.y,vx:p.vx,vy:p.vy,dx:p.dx,dy:p.dy,
         stamina:Math.round(p.stamina),action:p.action,out:p.out,dive:p.dive&&{...p.dive}})),ball:{x:this.ball.x,y:this.ball.y,z:this.ball.z,owner:this.ball.owner},
       selected:[...this.selected],stats:this.stats.map(s=>({...s})) as Snapshot['stats'],events:this.events.slice(),power:[...this.power],
       charge:[this.kickKind(0),this.kickKind(1)],restart:this.setPiece?.view&&{...this.setPiece.view},shootout:this.shootout,
-      penaltyLive:this.penaltyFlight?.side,
+      penaltyLive:this.penaltyFlight?.side,management,appearances,
       keeperCountdown:this.ball.owner===this.keeperHolding&&this.keeperHolding>=0&&this.held>=3?Math.max(1,Math.ceil(8-this.held)):undefined,
       tactics:[...this.plans],ack:this.input.map(c=>c.seq) as Snapshot['ack'],config:this.config};
   }

@@ -19,4 +19,4 @@ npm run test:e2e
 
 ## Remaining coverage
 
-The [roster expansion queue](ROSTER_EXPANSION.md), individual pose-by-pose animation for every required action and diagonal, and full bench, reserve and saved squad management remain outside the current coverage. Cloud progression and Ranked depend on the existing production account database. Physical iPhone, iPad and controller tests require device access.
+The [roster expansion queue](ROSTER_EXPANSION.md) and individual pose-by-pose animation for every required action and diagonal remain outside the current coverage. See the [squad management revision](squad-management.md) for saved Game Plans, reserves and substitutions. Cloud progression and Ranked depend on the existing production account database. Physical iPhone, iPad and controller tests require device access.

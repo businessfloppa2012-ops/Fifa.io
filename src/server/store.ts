@@ -10,11 +10,19 @@ import {draw,objectives,packById,price} from '../shared/economy.ts';
 import type {Profile} from '../shared/economy.ts';
 import {draftPools,drawDraft,earnings,fullKickoff,kickoffCards,kickoffLineup,kickoffState,minimumActivity,missionDone,missions,monday,starterCoins} from '../shared/kickoff.ts';
 import type {DraftPool,Opening} from '../shared/kickoff.ts';
-import {participation,rankPreview,train,trainings,untrained} from '../shared/development.ts';
+import {materialPreview,participation,rankPreview,train,trainings,untrained} from '../shared/development.ts';
 import type {Development,Training} from '../shared/development.ts';
+import {editTeamSetup,teamSetup} from '../shared/team.ts';
+import type {TeamSetup} from '../shared/team.ts';
 const derive=promisify(scrypt);
 const digest=(token:string)=>createHash('sha256').update(token).digest('hex');
 const day=86400000;
+const developmentRows=(rows:Awaited<ReturnType<Client['execute']>>['rows']):Record<string,Development>=>
+  Object.fromEntries(rows.map(r=>[String(r.card_id),{xp:Number(r.xp),boosts:JSON.parse(String(r.boosts)),...(r.rank?{rank:Number(r.rank)}:{})}]));
+const inventoryRows=(rows:Awaited<ReturnType<Client['execute']>>['rows']):Record<string,number>=>
+  Object.fromEntries(rows.map(r=>[String(r.card_id),Number(r.quantity)]));
+const savedTeam=(row?:Awaited<ReturnType<Client['execute']>>['rows'][number]):TeamSetup|undefined=>row?.setup?JSON.parse(String(row.setup)):undefined;
+const trainingSql='SELECT d.card_id,d.xp,d.boosts,r.rank FROM footballer_development d LEFT JOIN footballer_rank r ON r.user_id=d.user_id AND r.card_id=d.card_id WHERE d.user_id=?';
 export class ApiError extends Error {
   status:number;
   constructor(status:number,message:string){super(message);this.status=status;}
@@ -31,7 +39,7 @@ export class Store {
   static async open(url:string,authToken?:string){
     if(url.startsWith('file:') && url!=='file::memory:') await mkdir('data',{recursive:true});
     const db=createClient({url,authToken});
-    for(const name of ['001_initial.sql','002_footballer_development.sql','003_kickoff_club.sql','004_footballer_rank.sql']){
+    for(const name of ['001_initial.sql','002_footballer_development.sql','003_kickoff_club.sql','004_footballer_rank.sql','005_team_setup.sql']){
       const sql=await readFile(new URL('../../migrations/'+name,import.meta.url),'utf8');
       await db.executeMultiple(sql);
     }
@@ -102,17 +110,18 @@ export class Store {
   async logout(token?:string){if(token)await this.db.execute({sql:'DELETE FROM sessions WHERE digest=?',args:[digest(token)]});}
   async profile(id:string):Promise<Profile>{
     const week=monday();
-    const [account,inventory,squads,records,summary,claims,training,kickoff,opened,weekly]=await this.db.batch([
+    const [account,inventory,squads,records,summary,claims,training,kickoff,opened,weekly,team]=await this.db.batch([
       {sql:'SELECT username,password IS NULL AS guest,coins,xp,rating,best,(SELECT points FROM club_rank_wallet WHERE user_id=users.id) AS rank_points FROM users WHERE id=?',args:[id]},
       {sql:'SELECT card_id,quantity FROM inventory WHERE user_id=?',args:[id]},
       {sql:'SELECT label,formation,tactic,lineup FROM squads WHERE user_id=?',args:[id]},
       {sql:'SELECT m.*,p.side,p.coins,p.xp,p.rating_delta FROM match_users p JOIN matches m ON m.id=p.match_id WHERE p.user_id=? ORDER BY m.created DESC LIMIT 12',args:[id]},
       {sql:'SELECT COUNT(*) AS played,SUM(goals>against) AS wins,SUM(goals=against) AS draws,SUM(goals) AS goals,SUM(against) AS against FROM (SELECT CASE p.side WHEN 0 THEN m.score0 ELSE m.score1 END AS goals,CASE p.side WHEN 0 THEN m.score1 ELSE m.score0 END AS against FROM match_users p JOIN matches m ON m.id=p.match_id WHERE p.user_id=?)',args:[id]},
       {sql:'SELECT objective_id FROM achievements WHERE user_id=?',args:[id]},
-      {sql:'SELECT d.card_id,d.xp,d.boosts,r.rank FROM footballer_development d LEFT JOIN footballer_rank r ON r.user_id=d.user_id AND r.card_id=d.card_id WHERE d.user_id=?',args:[id]},
+      {sql:trainingSql,args:[id]},
       {sql:'SELECT * FROM club_kickoff WHERE user_id=?',args:[id]},
       {sql:"SELECT request,action,result,created FROM currency_transactions WHERE user_id=? AND (action='kickoff:starter' OR action LIKE 'pack:%' OR action LIKE 'draft:%') ORDER BY created DESC LIMIT 12",args:[id]},
       {sql:"SELECT COUNT(*) AS total FROM currency_transactions WHERE user_id=? AND action='weekly-match' AND created>=?",args:[id,week]},
+      {sql:'SELECT setup FROM club_team_setup WHERE user_id=?',args:[id]},
     ],'read');
     const a=account.rows[0],s=squads.rows[0],tot=summary.rows[0];
     if(!a)throw new ApiError(401,'Sign in to continue.');
@@ -129,8 +138,8 @@ export class Store {
     state.weeklyMatches=Number(weekly.rows[0]?.total??0);
     state.weeklyClaimed=claimed.includes('weekly:'+week);
     return {username:String(a.username),guest:Boolean(a.guest),coins:Number(a.coins),xp:Number(a.xp),rating:Number(a.rating),best:Number(a.best),
-      inventory:Object.fromEntries(inventory.rows.map(r=>[String(r.card_id),Number(r.quantity)])),
-      development:Object.fromEntries(training.rows.map(r=>[String(r.card_id),{xp:Number(r.xp),boosts:JSON.parse(String(r.boosts)),...(r.rank?{rank:Number(r.rank)}:{})}])),
+      inventory:inventoryRows(inventory.rows),development:developmentRows(training.rows),
+      team:savedTeam(team.rows[0]),
       squad:{name:String(s.label),formation:s.formation as Sheet['formation'],tactic:s.tactic as Sheet['tactic'],ids:JSON.parse(String(s.lineup))},
       history:records.rows.map(r=>({id:String(r.id),mode:String(r.mode),for:Number(r.side?r.score1:r.score0),against:Number(r.side?r.score0:r.score1),coins:Number(r.coins),xp:Number(r.xp),rating:Number(r.rating_delta),date:Number(r.created)})),
       rankPoints:Number(a.rank_points??0),kickoff:state,claims:claimed,played:Number(tot.played),wins:Number(tot.wins),draws:Number(tot.draws),goals:Number(tot.goals),against:Number(tot.against),collected:inventory.rows.length};
@@ -140,14 +149,16 @@ export class Store {
     return Boolean(rows[0]&&JSON.parse(String(rows[0].lineup)).length===11);
   }
   async sheet(id:string):Promise<Sheet>{
-    const [squad,training]=await this.db.batch([
+    const [squad,training,inventory,team]=await this.db.batch([
       {sql:'SELECT formation,tactic,lineup FROM squads WHERE user_id=?',args:[id]},
-      {sql:'SELECT d.card_id,d.xp,d.boosts,r.rank FROM footballer_development d LEFT JOIN footballer_rank r ON r.user_id=d.user_id AND r.card_id=d.card_id WHERE d.user_id=?',args:[id]},
+      {sql:trainingSql,args:[id]},
+      {sql:'SELECT card_id,quantity FROM inventory WHERE user_id=?',args:[id]},
+      {sql:'SELECT setup FROM club_team_setup WHERE user_id=?',args:[id]},
     ],'read');
     const s=squad.rows[0];
     const ids:string[]=s?JSON.parse(String(s.lineup)):[];
     return s&&ids.length===11?{formation:s.formation as Sheet['formation'],tactic:s.tactic as Sheet['tactic'],ids,
-      development:Object.fromEntries(training.rows.map(r=>[String(r.card_id),{xp:Number(r.xp),boosts:JSON.parse(String(r.boosts)),...(r.rank?{rank:Number(r.rank)}:{})}]))}:defaultSheet;
+      development:developmentRows(training.rows),team:teamSetup(savedTeam(team.rows[0]),ids,inventoryRows(inventory.rows))}:defaultSheet;
   }
   async squad(id:string,body:Record<string,unknown>){
     const name=required(body.name,/^[\p{L}\p{N} _-]{1,24}$/u,'Choose a squad name of 1–24 characters.');
@@ -156,15 +167,63 @@ export class Store {
     if(!Object.hasOwn(formations,formation)||!tactics.includes(tactic)||!Array.isArray(ids)||ids.length!==11||ids.some(value=>typeof value!=='string'||!byId.has(value))||new Set(ids.map(value=>byId.get(value)?.playerId)).size!==11)
       throw new ApiError(400,'Choose 11 different footballers, a formation and a tactic.');
     await this.write(async tx=>{
-      const {rows}=await tx.execute({sql:'SELECT card_id FROM inventory WHERE user_id=?',args:[id]});
-      const owned=new Set(rows.map(r=>r.card_id));
-      if(ids.some(value=>!owned.has(value)))throw new ApiError(400,'Your lineup contains a card you do not own.');
+      const {rows}=await tx.execute({sql:'SELECT card_id,quantity FROM inventory WHERE user_id=?',args:[id]});
+      const own=inventoryRows(rows);
+      if(ids.some(value=>!own[value]))throw new ApiError(400,'Your lineup contains a card you do not own.');
       const saved=await tx.execute({sql:'SELECT lineup FROM squads WHERE user_id=?',args:[id]});
       const previous:string[]=JSON.parse(String(saved.rows[0]?.lineup??'[]'));
       if(previous.length===11&&ids.some((value,i)=>value!==previous[i])){
         await tx.execute({sql:'INSERT INTO club_kickoff (user_id,changed_xi) VALUES(?,1) ON CONFLICT(user_id) DO UPDATE SET changed_xi=1',args:[id]});
       }
       await tx.execute({sql:'UPDATE squads SET label=?,formation=?,tactic=?,lineup=? WHERE user_id=?',args:[name,formation,tactic,JSON.stringify(ids),id]});
+      const team=savedTeam((await tx.execute({sql:'SELECT setup FROM club_team_setup WHERE user_id=?',args:[id]})).rows[0]);
+      if(team)await tx.execute({sql:'UPDATE club_team_setup SET setup=? WHERE user_id=?',args:[JSON.stringify(teamSetup(team,ids,own)),id]});
+    });
+  }
+  private async teamRoster(tx:Transaction,id:string){
+    const [squad,inventory,team,training]=await tx.batch([
+      {sql:'SELECT lineup FROM squads WHERE user_id=?',args:[id]},
+      {sql:'SELECT card_id,quantity FROM inventory WHERE user_id=?',args:[id]},
+      {sql:'SELECT setup FROM club_team_setup WHERE user_id=?',args:[id]},
+      {sql:trainingSql,args:[id]},
+    ]);
+    return {squad:{ids:JSON.parse(String(squad.rows[0]?.lineup??'[]')) as string[]},inventory:inventoryRows(inventory.rows),
+      team:savedTeam(team.rows[0]),development:developmentRows(training.rows)};
+  }
+  async configureTeam(id:string,body:unknown){
+    return this.write(async tx=>{
+      const state=await this.teamRoster(tx,id);
+      let setup:TeamSetup;
+      try{setup=editTeamSetup(state.team,state.squad.ids,state.inventory,body);}
+      catch(error){throw new ApiError(400,(error as Error).message);}
+      await tx.execute({sql:'INSERT INTO club_team_setup VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET setup=excluded.setup',
+        args:[id,JSON.stringify(setup)]});
+    });
+  }
+  async trainMaterials(id:string,rawCard:unknown,raw:unknown,rawKey:unknown){
+    const card=required(rawCard,/^f\d+$/,'Choose an owned footballer.');
+    const key=required(rawKey,/^[a-f0-9-]{36}$/,'Invalid transaction key.');
+    const names=Array.isArray(raw)&&raw.length<=3&&raw.every(value=>typeof value==='string'&&/^f\d+$/.test(value))?[...raw].sort():[];
+    const action='materials:'+card+':'+names.join(',');
+    return this.write(async tx=>{
+      const {rows}=await tx.execute({sql:'SELECT action FROM currency_transactions WHERE user_id=? AND request=?',args:[id,key]});
+      if(rows[0]){
+        if(rows[0].action!==action)throw new ApiError(409,'This transaction key is already in use.');
+        return;
+      }
+      const state=await this.teamRoster(tx,id);
+      let preview:ReturnType<typeof materialPreview>;
+      try{preview=materialPreview(state,card,names);}
+      catch(error){throw new ApiError(409,(error as Error).message);}
+      const spent=await tx.execute({sql:'UPDATE users SET coins=coins-? WHERE id=? AND coins>=?',args:[preview.cost,id,preview.cost]});
+      if(!spent.rowsAffected)throw new ApiError(409,'You need more coins.');
+      for(const material of preview.ids){
+        if(state.inventory[material]===1)await tx.execute({sql:'DELETE FROM inventory WHERE user_id=? AND card_id=?',args:[id,material]});
+        else await tx.execute({sql:'UPDATE inventory SET quantity=quantity-1 WHERE user_id=? AND card_id=?',args:[id,material]});
+      }
+      await tx.execute({sql:'INSERT INTO footballer_development VALUES(?,?,?,?) ON CONFLICT(user_id,card_id) DO UPDATE SET xp=excluded.xp',
+        args:[id,card,preview.development.xp,JSON.stringify(preview.development.boosts)]});
+      await tx.execute({sql:'INSERT INTO currency_transactions VALUES(?,?,?,?,?,?)',args:[id,key,action,-preview.cost,'{}',Date.now()]});
     });
   }
   async upgrade(id:string,cardId:unknown,rawField:unknown,expected:unknown){

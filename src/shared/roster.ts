@@ -53,6 +53,8 @@ export const roster: Card[] = [...realCards,...scoutCards,...fictional,...author
 export const byId = new Map(roster.map(card => [card.id,card]));
 export const formations = {
   '4-3-3':['GK','FB','CB','CB','FB','CM','CM','CM','WG','ST','WG'],
+  '4-3-3 Attack':['GK','FB','CB','CB','FB','CM','CM','CM','WG','ST','WG'],
+  '4-3-3 Holding':['GK','FB','CB','CB','FB','CM','CM','CM','WG','ST','WG'],
   '4-4-2':['GK','FB','CB','CB','FB','WG','CM','CM','WG','ST','ST'],
   '3-5-2':['GK','CB','CB','CB','FB','CM','CM','CM','FB','ST','ST'],
   '4-2-3-1':['GK','FB','CB','CB','FB','CM','CM','WG','CM','WG','ST'],
@@ -84,7 +86,10 @@ function fit(card: Card, role: Position) {
   return card.overall - (card.position === role ? 0 : card.secondary.includes(role) ? 12 : 27);
 }
 export function chemistry(cards: Card[], formation: Formation) {
-  return cards.map((card,i) => Number(card.position === formations[formation][i]) +
+  return chemistryAt(cards,formations[formation]);
+}
+export function chemistryAt(cards:Card[],roles:Position[]){
+  return cards.map((card,i) => Number(card.position === roles[i]) +
     Number(cards.some(other => other !== card && other.club === card.club)) +
     Number(cards.some(other => other !== card && (other.country === card.country || other.league === card.league))));
 }

@@ -1,15 +1,16 @@
 import {defaultSheet} from '../shared/match.ts';
 import type {Snapshot} from '../shared/match.ts';
-import {byId} from '../shared/roster.ts';
+import {byId,formations,tactics} from '../shared/roster.ts';
 import {draw,objectives,packById,price} from '../shared/economy.ts';
 import type {Profile} from '../shared/economy.ts';
 import {draftPools,drawDraft,earnings,fullKickoff,kickoffCards,kickoffLineup,kickoffState,minimumActivity,missionDone,missions,monday,starterCoins} from '../shared/kickoff.ts';
 import type {Kickoff,Opening} from '../shared/kickoff.ts';
-import {participation,rankPreview,train,trainings,untrained} from '../shared/development.ts';
+import {materialPreview,participation,rankPreview,train,trainings,untrained} from '../shared/development.ts';
 import type {Training} from '../shared/development.ts';
+import {editTeamSetup,teamSetup} from '../shared/team.ts';
 
 const storageKey='retro-league-browser-club-v1';
-type BrowserClub=Profile&{kickoff:Kickoff;week?:number};
+type BrowserClub=Profile&{kickoff:Kickoff;week?:number;materialReceipts?:{key:string;action:string}[]};
 export function readBrowserClub():BrowserClub|null{
   try{
     const saved:Profile&{week?:number}|null=JSON.parse(localStorage.getItem(storageKey)??'null');
@@ -60,6 +61,47 @@ export function browserStarter(){
     return grant(club,{id:'kickoff:starter',kind:'starter',item:'starter',cards:kickoffCards,date:Date.now()},starterCoins);
   });
 }
+export function browserConfigureTeam(body:unknown){
+  return update(()=>{
+    const club=readBrowserClub();
+    if(!club)throw new Error('Create a club first.');
+    club.team=editTeamSetup(club.team,club.squad.ids,club.inventory,body);
+    return saveBrowserClub(club);
+  });
+}
+export function browserSquad(squad:Profile['squad']){
+  return update(()=>{
+    const club=readBrowserClub();
+    if(!club)throw new Error('Create a club first.');
+    if(!/^[\p{L}\p{N} _-]{1,24}$/u.test(squad.name))throw new Error('Choose a squad name of 1–24 characters.');
+    if(!Object.hasOwn(formations,squad.formation)||!tactics.includes(squad.tactic)||squad.ids.length!==11||
+      new Set(squad.ids.map(id=>byId.get(id)?.playerId)).size!==11||squad.ids.some(id=>!club.inventory[id]))
+      throw new Error('Choose 11 different footballers you own.');
+    if(squad.ids.some((id,i)=>club.squad.ids[i]!==id))club.kickoff.lineupChanged=true;
+    club.squad={...squad,ids:[...squad.ids]};
+    if(club.team)club.team=teamSetup(club.team,squad.ids,club.inventory);
+    return saveBrowserClub(club);
+  });
+}
+export function browserTrainMaterials(card:string,materials:string[],key:string){
+  return update(()=>{
+    const club=readBrowserClub();
+    if(!club)throw new Error('Create a club first.');
+    const action=card+':'+[...materials].sort().join(',');
+    const receipt=club.materialReceipts?.find(item=>item.key===key);
+    if(receipt){
+      if(receipt.action!==action)throw new Error('This transaction key is already in use.');
+      return club;
+    }
+    const preview=materialPreview(club,card,materials);
+    if(club.coins<preview.cost)throw new Error('You need more coins.');
+    for(const id of preview.ids)if(--club.inventory[id]===0)delete club.inventory[id];
+    club.coins-=preview.cost;club.development[card]=preview.development;
+    club.collected=Object.keys(club.inventory).length;
+    club.materialReceipts=[{key,action},...(club.materialReceipts??[])].slice(0,32);
+    return saveBrowserClub(club);
+  });
+}
 export function browserPurchase(kind:string,id:string,key:string){
   return update(()=>{
     const club=readBrowserClub();
@@ -92,13 +134,17 @@ export function browserPurchase(kind:string,id:string,key:string){
     return {cards:kind==='recruit'?[id]:[],delta,profile:saveBrowserClub(club)};
   });
 }
-export function browserUpgrade(id:string,field:Training){
-  const club=readBrowserClub(),card=byId.get(id);
-  if(!club?.inventory[id]||!card||!trainings.includes(field))throw new Error('This footballer is unavailable.');
-  const next=train(card,club.development[id]??untrained,field);
-  if(!next)throw new Error('This upgrade is unavailable.');
-  club.development[id]=next;
-  return saveBrowserClub(club);
+export function browserUpgrade(id:string,field:Training,expected:number){
+  return update(()=>{
+    const club=readBrowserClub(),card=byId.get(id);
+    if(!club?.inventory[id]||!card||!trainings.includes(field))throw new Error('This footballer is unavailable.');
+    const state=club.development[id]??untrained;
+    if((state.boosts[field]??0)!==expected)throw new Error('This footballer has changed. Reopen the development screen.');
+    const next=train(card,state,field);
+    if(!next)throw new Error('This upgrade is unavailable.');
+    club.development[id]=next;
+    return saveBrowserClub(club);
+  });
 }
 export function browserRank(id:string,expected:number){
   return update(()=>{
