@@ -8,11 +8,32 @@ async function state(page:Page):Promise<Diagnostics>{
   return JSON.parse((await page.locator('[data-controls]').textContent())||'{}');
 }
 
+function tab(page:Page,name:string){
+  return page.getByRole('navigation',{name:'Clubhouse tabs'}).getByRole('button',{name,exact:true});
+}
+async function openAcademy(page:Page){
+  await tab(page,'Play').click();
+  await page.getByRole('button',{name:/^Football Academy /}).click();
+}
+async function openPractice(page:Page){
+  await tab(page,'Play').click();
+  await page.getByRole('button',{name:/^Practice Arena /}).click();
+}
+async function openKickoff(page:Page){
+  await tab(page,'Play').click();
+  await page.getByRole('button',{name:/^Quick Match /}).click();
+}
+async function openStars(page:Page){
+  await tab(page,'Club').click();
+  await page.getByRole('navigation',{name:'Club pages'}).getByRole('button',{name:'Players',exact:true}).click();
+  await page.getByRole('button',{name:'International stars',exact:true}).click();
+}
+
 test('clubhouse starts a live practice pitch, charges a shot, pauses and exits',async({page})=>{
   const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
   await page.goto('/?controls=1');
-  await expect(page.getByRole('heading',{name:'RETRO LEAGUE',exact:true})).toBeVisible();
-  await page.getByRole('button',{name:/Practice Arena/}).click();
+  await expect(page.locator('.clubhouse-brand')).toContainText('RETRO LEAGUE');
+  await openPractice(page);
   await expect(page.locator('.field-canvas')).toBeVisible();
   const pitch=page.locator('.field-canvas');
   const thumbnail=()=>pitch.evaluate((surface:HTMLCanvasElement)=>{
@@ -56,7 +77,7 @@ test('clubhouse starts a live practice pitch, charges a shot, pauses and exits',
   await expect.poll(async()=>(await state(page)).passes).toBe(1);
   await page.keyboard.press('Escape');await expect(page.getByRole('heading',{name:'Match paused'})).toBeVisible();
   await page.locator('.match-dialog').getByRole('button',{name:'Leave match'}).click();
-  await expect(page.getByRole('heading',{name:'RETRO LEAGUE',exact:true})).toBeVisible();
+  await expect(page.locator('.clubhouse-brand')).toContainText('RETRO LEAGUE');
   expect(errors).toEqual([]);
 });
 test('close dribble uses two generated walk frames and shows the controlled footballer',async({page,browserName},info)=>{
@@ -73,7 +94,7 @@ test('close dribble uses two generated walk frames and shows the controlled foot
     } as typeof draw;
   });
   await page.goto('/?controls=1');
-  await page.getByRole('button',{name:/Practice Arena/}).click();
+  await openPractice(page);
   await expect(page.locator('[data-player-name]')).toHaveText('7 Ronaldo');
   await expect(page.locator('.athlete-identity img')).toHaveAttribute('src',/ronaldo-portrait.png$/);
   await page.screenshot({path:info.outputPath('match-capture-viewport.png')});
@@ -86,7 +107,7 @@ test('close dribble uses two generated walk frames and shows the controlled foot
 test('Academy changes its rule preview and runs a playable penalty and event timeline',async({page,browserName})=>{
   test.skip(browserName==='firefox','Academy is covered in Chromium and WebKit');
   await page.goto('/?controls=1');
-  await page.getByRole('button',{name:'Football Academy',exact:true}).click();
+  await openAcademy(page);
   await expect(page.getByRole('heading',{name:'Football Academy'})).toBeVisible();
   await page.getByLabel('Decision',{exact:true}).selectOption('3');
   await expect(page.locator('[data-academy-preview]')).toContainText('indirect free kick');
@@ -111,7 +132,9 @@ test('offline Auto Play waits ten simulation seconds and yields to movement',asy
   test.skip(browserName!=='chromium','Auto Play timing is covered once');
   await page.addInitScript(()=>localStorage.setItem('football-settings',JSON.stringify({autoPlay:true})));
   await page.goto('/?controls=1');
-  await page.getByRole('button',{name:'Play Kickoff',exact:true}).click();
+  await openKickoff(page);
+  // This seeded kickoff stays in open play long enough to measure the full idle threshold.
+  await page.getByRole('combobox',{name:'AI difficulty'}).selectOption('2');
   await page.getByRole('button',{name:'Start match'}).click();
   await expect.poll(async()=>(await state(page)).phase).toBe('In play');
   const tick=async()=>(await state(page) as Diagnostics&{tick:number}).tick;
@@ -128,7 +151,9 @@ test('desktop, phone and tablet widths stay inside the viewport',async({page},in
   await page.evaluate(()=>document.fonts.ready);
   for(const [width,height] of [[360,640],[390,844],[844,390],[768,1024],[1024,768],[1366,768],[1920,1080],[2560,1080]]){
     await page.setViewportSize({width,height});
-    await expect(page.locator('.hero')).toBeVisible();
+    await expect(page.locator('.home-fixture')).toBeVisible();
+    await expect(page.getByRole('navigation')).toHaveCount(1);
+    await expect(page.getByRole('navigation',{name:'Clubhouse tabs'}).getByRole('button')).toHaveCount(5);
     expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width+1);
     if(info.project.name==='chromium'&&(width===1366||width===390))await page.screenshot({path:info.outputPath('clubhouse-'+width+'.png'),fullPage:true});
   }
@@ -137,9 +162,10 @@ test('landscape touch uses the joystick and holds a shot simultaneously',async({
   test.skip(browserName==='firefox','Playwright Firefox mobile touch emulation is unavailable');
   const context=await browser.newContext({viewport:{width:844,height:390},hasTouch:true,isMobile:true});
   const page=await context.newPage();
-  await page.goto('/?controls=1');await page.getByRole('button',{name:/Practice Arena/}).click();
+  await page.goto('/?controls=1');await openPractice(page);
   const joystick=page.locator('.joystick'),shoot=page.getByRole('button',{name:'SHOOT',exact:true});
   await expect(joystick).toBeVisible();await expect(shoot).toBeVisible();
+  await expect(page.locator('.touch-actions button')).toHaveCount(4);
   await expect(page.locator('.match-screen')).toHaveAttribute('data-quality','Low');
   expect((await shoot.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   const fire=async(selector:string,id:number)=>{
@@ -170,6 +196,39 @@ test('landscape touch uses the joystick and holds a shot simultaneously',async({
   await context.close();
 });
 
+test('mobile controls suppress long-press browser gestures and release a cancelled shot safely',async({browser,browserName})=>{
+  test.skip(browserName==='firefox','Touch emulation uses Chromium and WebKit');
+  const context=await browser.newContext({viewport:{width:844,height:390},hasTouch:true,isMobile:true});
+  const page=await context.newPage();
+  try{
+    await page.goto('/?controls=1');await openPractice(page);
+    const joystick=page.locator('.joystick'),sprint=page.locator('[data-slot-control=bottomRight]'),shot=page.locator('[data-slot-control=topRight]');
+    await expect(sprint).toBeVisible();
+    expect(await sprint.evaluate(el=>{
+      const selection=getComputedStyle(el).userSelect;
+      return [selection,...['contextmenu','selectstart','dragstart'].map(name=>!el.dispatchEvent(new Event(name,{cancelable:true,bubbles:true})))];
+    })).toEqual(['none',true,true,true]);
+    const pointer=(el:typeof shot,type:string,id:number,delta=0)=>el.evaluate((button,{type,id,delta})=>{
+      const r=button.getBoundingClientRect();(button as HTMLElement).setPointerCapture=()=>{};
+      button.dispatchEvent(new PointerEvent(type,{bubbles:true,cancelable:true,pointerType:'touch',pointerId:id,clientX:r.x+r.width*.8+delta,clientY:r.y+r.height*.5}));
+    },{type,id,delta});
+    await pointer(joystick,'pointerdown',1);await pointer(sprint,'pointerdown',2);
+    await expect.poll(async()=>(await state(page)).input.bits&1).toBe(1);
+    await pointer(shot,'pointerdown',3);
+    await expect.poll(async()=>(await state(page)).power).toBeGreaterThan(.13);
+    await pointer(shot,'pointercancel',3);
+    await expect.poll(async()=>(await state(page)).power).toBe(0);
+    await pointer(sprint,'pointerup',2,55);
+    await expect.poll(async()=>(await state(page)).input.bits).toBe(0);
+    expect((await state(page)).shots).toBe(0);
+    await expect(sprint).not.toHaveClass(/held/);
+    const before=(await state(page)).x;
+    await pointer(joystick,'pointerdown',4);
+    await expect.poll(async()=>(await state(page)).x-before).toBeGreaterThan(5);
+    await pointer(joystick,'pointerup',4);
+  }finally{await context.close();}
+});
+
 test('WebKit phone and tablet use the touch graphics settings independently of PC',async({browser,browserName,page})=>{
   test.skip(browserName!=='webkit','Runs in WebKit with touch and desktop contexts');
   const useSettings=(settings:{fps:number;quality:string;mobileFps:number;mobileQuality:string})=>
@@ -179,7 +238,7 @@ test('WebKit phone and tablet use the touch graphics settings independently of P
     const context=await browser.newContext({viewport,hasTouch:true,isMobile:true,deviceScaleFactor:2});
     try{
       const touch=await context.newPage();await touch.addInitScript(useSettings,settings);
-      await touch.goto('/');await touch.getByRole('button',{name:/Practice Arena/}).click();
+      await touch.goto('/');await openPractice(touch);
       const match=touch.locator('.match-screen');
       await expect(match).toHaveAttribute('data-quality','Low');
       await expect(match).toHaveAttribute('data-fps','30');
@@ -188,7 +247,7 @@ test('WebKit phone and tablet use the touch graphics settings independently of P
     }finally{await context.close();}
   }
   await page.addInitScript(useSettings,settings);await page.goto('/');
-  await page.getByRole('button',{name:/Practice Arena/}).click();
+  await openPractice(page);
   await expect(page.locator('.match-screen')).toHaveAttribute('data-quality','High');
   await expect(page.locator('.match-screen')).toHaveAttribute('data-fps','60');
 });
@@ -196,7 +255,8 @@ test('WebKit phone and tablet use the touch graphics settings independently of P
 test('featured practice selects the real athlete and the drills remain available',async({page,browserName})=>{
   test.skip(browserName!=='chromium','Featured practice is covered once');
   await page.goto('/');
-  await page.getByRole('button',{name:/Featured Players/}).click();
+  await tab(page,'Play').click();
+  await page.getByRole('button',{name:/^Featured Players /}).click();
   await expect(page.getByRole('button',{name:/Chloë Kelly.*Arsenal Women/})).toBeVisible();
   await page.getByRole('button',{name:/Jamal Musiala/}).click();
   await expect(page.locator('[data-player-name]')).toHaveText('10 Musiala');
@@ -219,7 +279,7 @@ test('a standard gamepad controls movement, charges a finesse shot and pauses',a
     input.buttons.forEach((button,i)=>{button.pressed=buttons.includes(i);button.value=Number(button.pressed);});
   },{axes,buttons});
   await page.goto('/?controls=1');
-  await page.getByRole('button',{name:/Practice Arena/}).click();
+  await openPractice(page);
   await expect.poll(async()=>(await state(page)).phase).toBe('In play');
   const before=await state(page);
   await pad([.8,-.55,0,0],[]);
@@ -248,13 +308,18 @@ test('browser club keeps earned cards and the selected formation when the server
   await page.getByRole('button',{name:'Save squad'}).click();
   await page.reload();
   await expect(page.getByRole('button',{name:'Club coins'})).toHaveText('500');
-  await page.getByRole('button',{name:'My Squad',exact:true}).click();
+  await tab(page,'Club').click();
   await expect(page.getByLabel('Formation',{exact:true})).toHaveValue('4-2-4');
   await expect(page.locator('.squad-slot')).toHaveCount(11);
   expect(errors).toEqual([]);
 });
 test('new guest collects a legal XI and reserves exactly once',async({page})=>{
+  let finish!:()=>void;
+  const startup=new Promise<void>(resolve=>{finish=resolve;});
+  await page.route('**/api/capabilities',async route=>{await startup;await route.continue();},{times:1});
   await page.goto('/');
+  try{await expect(page.locator('#app')).toHaveAttribute('aria-busy','true');}
+  finally{finish();}
   await page.getByRole('button',{name:'Guest Club profile'}).click();
   await page.getByRole('button',{name:'Create guest club'}).click();
   await expect(page.getByRole('button',{name:'Club coins'})).toHaveText('0');
@@ -265,13 +330,16 @@ test('new guest collects a legal XI and reserves exactly once',async({page})=>{
   await expect(page.locator('.squad-reserves .player-card')).toHaveCount(3);
   await page.reload();
   await expect(page.getByRole('button',{name:'Club coins'})).toHaveText('500');
-  await page.getByRole('navigation',{name:'Main menu'}).getByRole('button',{name:'Club Kickoff',exact:true}).click();
+  await openAcademy(page);
+  await page.getByRole('button',{name:'Guided practice',exact:true}).click();
   await expect(page.getByRole('button',{name:'Open starter pack'})).toHaveCount(0);
 });
 test('the movement lesson completes after real input and resumes at sprint after reload',async({page,browserName})=>{
   test.skip(browserName!=='chromium','Training progression is covered once');
   await page.goto('/?controls=1');
-  await page.getByRole('navigation',{name:'Main menu'}).getByRole('button',{name:'Club Kickoff',exact:true}).click();
+  await openAcademy(page);
+  await page.getByRole('button',{name:'Guided practice',exact:true}).click();
+  await page.getByRole('button',{name:'Start Academy',exact:true}).click();
   await page.getByRole('button',{name:'Start practice',exact:true}).click();
   await expect(page.locator('.lesson-guide')).toContainText('Find space');
   await page.keyboard.down('KeyS');
@@ -279,16 +347,45 @@ test('the movement lesson completes after real input and resumes at sprint after
   await page.keyboard.up('KeyS');
   await page.getByRole('button',{name:'Continue',exact:true}).click();
   await page.reload();
-  await page.getByRole('navigation',{name:'Main menu'}).getByRole('button',{name:'Club Kickoff',exact:true}).click();
+  await openAcademy(page);
+  await page.getByRole('button',{name:'Guided practice',exact:true}).click();
   await page.getByRole('button',{name:'Start practice',exact:true}).click();
   await expect(page.locator('.lesson-guide')).toContainText('Break into a sprint');
   await expect(page.locator('.lesson-guide')).toContainText('Hold Shift');
+});
+test('Quick Start and Skip reach the starter squad, and the skill editor retains touch assignments',async({page,browserName})=>{
+  test.skip(browserName!=='chromium','Onboarding and skill settings covered once');
+  await page.route('**/api/capabilities',route=>route.fulfill({json:{online:true,progression:false,ranked:false,version:'test'}}));
+  await page.goto('/?controls=1');
+  await page.getByRole('button',{name:'Guest Club profile'}).click();
+  await page.getByRole('button',{name:'Create local club'}).click();
+  await page.getByRole('button',{name:'Quick Start',exact:true}).click();
+  await expect(page.getByText('Make a pass',{exact:true})).toBeVisible();
+  await expect(page.getByText('Break into a sprint',{exact:true})).toHaveCount(0);
+  await page.getByRole('button',{name:'Skip for now',exact:true}).click();
+  await expect(page.locator('#starter-squad')).toBeFocused();
+  await page.getByRole('button',{name:'Open starter pack'}).click();
+  await expect(page.locator('.reveal-grid .player-card')).toHaveCount(14);
+  await page.getByRole('button',{name:'Build Team'}).click();
+  const openSkills=async()=>{
+    await page.getByRole('button',{name:'Settings',exact:true}).click();
+    await page.getByRole('button',{name:/^Controls /}).click();
+    await page.getByRole('button',{name:/^Skill Moves /}).click();
+  };
+  await openSkills();await page.getByRole('combobox',{name:'Swipe right',exact:true}).selectOption('rainbow');
+  await expect(page.getByRole('combobox',{name:'Preview move',exact:true})).toHaveValue('rainbow');
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('heading',{name:'My Squad'})).toBeVisible();
+  await page.reload();
+  await openSkills();
+  await expect(page.getByRole('combobox',{name:'Swipe right',exact:true})).toHaveValue('rainbow');
 });
 test('two isolated browsers join a private room, synchronize, spectate, and resume a seat',async({browser})=>{
   const [a,b,c]=await Promise.all([browser.newContext(),browser.newContext(),browser.newContext()]);
   const [host,away,watch]=await Promise.all([a.newPage(),b.newPage(),c.newPage()]);
   await Promise.all([host.goto('/?controls=1'),away.goto('/?controls=1')]);
-  await host.getByRole('button',{name:'Online Play',exact:true}).click();
+  await tab(host,'Play').click();
+  await host.getByRole('button',{name:/^Online Play /}).click();
   await host.getByRole('button',{name:/Private Match Create/}).click();
   await host.getByRole('button',{name:'Create room',exact:true}).click();
   const room=await host.getByRole('heading',{name:/^Room [A-F0-9]{6}$/}).textContent();
@@ -331,7 +428,7 @@ test('two visitors enter public casual matchmaking',async({browser,browserName})
   test.skip(browserName!=='chromium','Public queue covered once in Chromium');
   const [a,b]=await Promise.all([browser.newPage(),browser.newPage()]);
   await Promise.all([a.goto('/'),b.goto('/')]);
-  for(const page of [a,b])await page.getByRole('button',{name:'Online Play',exact:true}).click();
+  for(const page of [a,b]){await tab(page,'Play').click();await page.getByRole('button',{name:/^Online Play /}).click();}
   for(const page of [a,b])await page.getByRole('button',{name:/Casual Match Find/}).click();
   await expect(a.getByText('Casual match',{exact:true})).toBeVisible();
   await expect(b.locator('.field-canvas')).toBeVisible();
@@ -388,10 +485,11 @@ test('Retro League plays on Canvas 2D with WebGL disabled and assets present',as
   page.on('request',r=>{if(/\.glb(?:$|\?)/.test(r.url()))unsupported.push(r.url());});
   await page.goto('/');
   await expect(page).toHaveTitle('Retro League');
+  await openStars(page);
   const portrait=page.locator('.spotlight-player img').first();
   await portrait.scrollIntoViewIfNeeded();
   await expect.poll(()=>portrait.evaluate((image:HTMLImageElement)=>image.naturalWidth)).toBeGreaterThan(80);
-  await page.getByRole('button',{name:'Play Kickoff',exact:true}).click();
+  await openKickoff(page);
   await expect(page.getByLabel('Home kit')).toBeVisible();
   await page.getByLabel('Away kit').selectOption('alternate');
   await page.getByRole('button',{name:'Start match'}).click();
@@ -411,6 +509,7 @@ test('Ronaldo and Messi use different player art and sliding uses a generated fr
     } as typeof draw;
   });
   await page.goto('/?controls=1');
+  await openStars(page);
   await expect(page.getByRole('button',{name:/Cristiano Ronaldo/}).locator('img')).toHaveAttribute('src',/ronaldo-body\.png$/);
   await expect(page.getByRole('button',{name:/Lionel Messi/}).locator('img')).toHaveAttribute('src',/messi-body\.png$/);
   await page.getByRole('button',{name:/Cristiano Ronaldo/}).click();
@@ -442,10 +541,11 @@ test('a season fixture updates standings and persists its result and facilities'
   test.skip(browserName!=='chromium','Season save is covered once');
   test.setTimeout(75000);
   await page.goto('/');
-  await page.getByRole('navigation',{name:'Main menu'}).getByRole('button',{name:'Front office'}).click();
+  await tab(page,'Club').click();
+  await page.getByRole('navigation',{name:'Club pages'}).getByRole('button',{name:'Front office'}).click();
   await page.getByRole('heading',{name:'Medical centre',exact:true}).locator('..').getByRole('button',{name:/Upgrade/}).click();
   await expect(page.getByRole('meter',{name:'Medical centre level'})).toHaveAttribute('aria-valuenow','1');
-  await page.getByRole('navigation',{name:'Main menu'}).getByRole('button',{name:'Season',exact:true}).click();
+  await page.getByRole('button',{name:'Season',exact:true}).click();
   await expect(page.getByLabel('Fixture schedule').locator('.current')).toContainText('MD 1');
   await page.getByRole('button',{name:'Match preview',exact:true}).click();
   await page.getByLabel('Match length').selectOption('30');
@@ -455,6 +555,8 @@ test('a season fixture updates standings and persists its result and facilities'
   await page.getByRole('button',{name:'Return to season',exact:true}).click();
   await expect(page.getByLabel('Fixture schedule').locator('.current')).toContainText('MD 2');
   await page.reload();
-  await page.getByRole('navigation',{name:'Main menu'}).getByRole('button',{name:'Standings',exact:true}).click();
+  await tab(page,'Play').click();
+  await page.getByRole('button',{name:/^Season Play/}).click();
+  await page.getByRole('button',{name:'Standings',exact:true}).click();
   await expect(page.locator('.career-home td').nth(1)).toHaveText('1');
 });

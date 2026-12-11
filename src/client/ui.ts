@@ -1,5 +1,5 @@
 import {attributes,clubs,rarities,rarityColors} from '../shared/roster.ts';
-import {localFeatured,showcase,spotlight} from './appearance.ts';
+import {showcase} from './appearance.ts';
 import type {Card} from '../shared/roster.ts';
 import type {Config} from '../shared/match.ts';
 import {difficultyNames,gameplayProfiles,matchDurations} from '../shared/tempo.ts';
@@ -29,11 +29,6 @@ const paths:Record<string,string>={
 };
 export function icon(name:string,size=20) {return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name]??paths.info}</svg>`;}
 export function esc(v:unknown) {return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));}
-export const nav = [
- {group:'MATCHDAY',items:[['home','Home','home'],['play','Play','play'],['season','Season','target'],['standings','Standings','trophy'],['online','Online','globe'],['academy','Football Academy','info'],['welcome','Club Kickoff','flag']]},
- {group:'MY CLUB',items:[['squad','My Squad','squad'],['collection','Roster','cards'],['recruit','Recruitment','search'],['club','Front office','settings'],['packs','Packs','pack'],['draft','Draft Hub','cards'],['objectives','Objectives','target'],['shop','Stadiums','shop']]},
- {group:'SYSTEM',items:[['profile','Profile','user'],['leaderboard','Leaderboards','trophy'],['settings','Settings','settings'],['credits','Credits','info']]},
-];
 export function coins(n:number) {return new Intl.NumberFormat('en-US').format(n);}
 export function section(title:string,description:string,action='') {return `<div class="page-head"><div><h1>${title}</h1><p>${description}</p></div>${action}</div>`;}
 export function btn(label:string, action:string, style='secondary',symbol='') {return `<button class="btn ${style}" data-act="${action}">${symbol?icon(symbol,18):''}${label}</button>`;}
@@ -47,7 +42,7 @@ export function matchOptions(config:Config,privateRoom=false,locked=false){
   ${field('Rules',`<select name="rules">${option('arcade','Arcade · rebound walls',config.classic?'classic':'arcade')}${option('classic','Classic · stoppages and cards',config.classic?'classic':'arcade')}</select>`)}
   ${field('Match length',`<select name="seconds" aria-label="Match length">${matchDurations.map(n=>option(n,n<60?n+' sec total':n/60+' min total',config.seconds)).join('')}</select>`)}
   ${privateRoom?field('Custom total (seconds)',`<input type="number" name="customSeconds" min="30" max="1200" step="30" placeholder="Optional">`):''}
-  ${field('AI difficulty',`<select name="difficulty">${difficultyNames.map((n,i)=>option(i,n,config.difficulty)).join('')}</select>`)}
+  ${field('AI difficulty',locked?`<input value="${difficultyNames[config.difficulty]}" readonly>`:`<select name="difficulty">${difficultyNames.map((n,i)=>option(i,n,config.difficulty)).join('')}</select>`)}
   ${field('Gameplay',`<select name="gameplay">${Object.keys(gameplayProfiles).map(v=>option(v,v,config.gameplay)).join('')}</select>`)}
   ${field('Stadium',`<select name="stadium">${['Night Park','Sunset Bowl'].map(s=>option(s,s,config.stadium)).join('')}</select>`)}
   ${field('Weather',`<select name="weather">${['Clear','Rain','Snow'].map(s=>option(s,s,config.weather)).join('')}</select>`)}
@@ -63,32 +58,6 @@ export function playerCard(card:Card,amount=0,small=false) {
   </button>`;
 }
 
-export function modes(heroOnly?:boolean) {
-  const hero=`<section class="hero">
-    <div class="hero-art"></div><div class="hero-fade"></div>
-    <div class="hero-content"><h1>RETRO<br><em>LEAGUE</em></h1>
-    <p>11-a-side football · Club seasons · Online play</p>
-    <div class="hero-actions">${btn('Play Kickoff','setup:kickoff','primary','play')}${btn('Online Play','nav:online','glass','globe')}</div></div>
-    <div class="hero-caption"><span></span> NIGHT PARK</div>
-  </section>`;
-  const actions=`<div class="section-line"><h2>Play modes</h2></div>
-  <div class="mode-grid play-mode-grid">
-    ${mode('season','Season','Take Northstar through a full league season.','trophy','lime','nav:season')}
-    ${mode('online','Online','Challenge players or invite a friend.','globe','violet','nav:online')}
-    ${mode('practice','Practice Arena','Sharpen your touch, passing and finishing.','target','cyan','practice')}
-    ${mode('local','Local Multiplayer','Share the pitch on one device.','game','gold','setup:local')}
-    ${localFeatured()?mode('featured','Featured Players','Try the existing practice profiles.','squad','lime','featured'):''}
-  </div>
-  <div class="section-line"><h2>My club</h2></div>
-  <div class="club-grid">
-    <button class="club-tile" data-act="nav:squad"><div class="club-symbol lime">${icon('squad',22)}</div><div><b>My Squad</b><small>Set up your starting XI</small></div>${icon('chevron',18)}</button>
-    <button class="club-tile" data-act="nav:packs"><div class="club-symbol violet">${icon('pack',22)}</div><div><b>Packs</b><small>Find your next signing</small></div>${icon('chevron',18)}</button>
-    <button class="club-tile" data-act="nav:recruit"><div class="club-symbol cyan">${icon('search',22)}</div><div><b>Recruit</b><small>Find a footballer for your squad</small></div>${icon('chevron',18)}</button>
-  </div><section class="player-spotlight"><h2>International stars</h2><div class="spotlight-grid">${spotlight.map(c=>{
-    return `<button data-act="card:${c.id}" class="spotlight-player"><img loading="lazy" src="${showcase[c.id].body}" alt=""><span>${esc(c.country)} · ${c.number}</span><strong>${esc(c.name)}</strong></button>`;
-  }).join('')}</div></section>`;
-  return heroOnly===true?hero:heroOnly===false?actions:hero+actions;
-}
 export function mode(id:string,name:string,details:string,i:string,color:string,action:string){
   return `<button class="mode-card ${color} mode-${id}" data-act="${action}"><div class="mode-lines" aria-hidden="true"></div><span class="mode-icon">${icon(i,24)}</span><span class="mode-name">${name}</span><span class="mode-text">${details}</span><span class="mode-arrow">${icon('arrow',18)}</span></button>`;
 }

@@ -26,6 +26,7 @@ for(const engine of [chromium,webkit]){
         window.retroFrames=frames;
       });
       await page.goto(origin);
+      await page.getByRole('navigation',{name:'Clubhouse tabs'}).getByRole('button',{name:'Play',exact:true}).click();
       await page.getByRole('button',{name:/Practice Arena/}).click();
       await page.locator('[data-pitch="2D"]').waitFor();
       await page.waitForTimeout(1200);

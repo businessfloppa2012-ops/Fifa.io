@@ -25,7 +25,7 @@ const previews=[
 ] as const;
 export function academyView(keys:Bindings){
   const key=(name:keyof Bindings)=>bindingLabel(keys[name]);
-  return section('Football Academy','Learn why play stops and practise the restart.')+`<div class="academy-grid">${lessons.map(([title,symbol,desc,action])=>`<article class="panel academy-lesson">${icon(symbol,23)}<h2>${title}</h2><p>${desc}</p>${btn(action==='practice'?'Open Practice Arena':action.startsWith('academy-demo:')?'Open demonstration':'Practise',action)}</article>`).join('')}</div>
+  return section('Football Academy','Learn why play stops and practise the restart.',btn('Guided practice','welcome','primary','play'))+`<div class="academy-grid">${lessons.map(([title,symbol,desc,action])=>`<article class="panel academy-lesson">${icon(symbol,23)}<h2>${title}</h2><p>${desc}</p>${btn(action==='practice'?'Open Practice Arena':action.startsWith('academy-demo:')?'Open demonstration':'Practise',action)}</article>`).join('')}</div>
   <section class="panel academy-demo" id="academy-offside"><h2>Time the pass</h2><p>Move the attacker at the moment of the teammate’s touch. The diagram assumes the attacker then plays the ball.</p>
   <label>Attacker’s position <input type="range" min="450" max="1000" value="810" aria-label="Attacker position at the pass" data-academy-line></label>
   <div data-academy-review>${academyOffside(810)}</div>

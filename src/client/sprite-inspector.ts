@@ -1,6 +1,8 @@
 import type {Card} from '../shared/roster.ts';
 import {FootballerSprites,clubKit,nationalKit} from './footballer-art.ts';
-import {clips} from './sprites.ts';
+import {clips,SpriteAtlas} from './sprites.ts';
+import {skillNames,skills} from '../shared/actions.ts';
+import type {Skill} from '../shared/actions.ts';
 import type {Facing,Pose} from './sprites.ts';
 import {field,option} from './ui.ts';
 
@@ -70,5 +72,29 @@ export function inspectSprite(dialog:HTMLDialogElement,card:Card){
       if(contact){c.fillStyle='#ffd95d';c.fillRect(dir==='left'?73:141,125,6,6);}
     }
   }
+  requestAnimationFrame(draw);
+}
+
+export const skillPreviewMarkup=(initial:Skill)=>`<canvas width="164" height="102" class="sprite-inspector" data-skill-preview aria-label="Skill animation preview"></canvas>
+  ${field('Preview move',`<select data-preview-move>${skills.map(skill=>option(skill,skillNames[skill],initial)).join('')}</select>`)}`;
+export function previewSkill(dialog:HTMLDialogElement,card:Card,motion:boolean){
+  const canvas=dialog.querySelector<HTMLCanvasElement>('[data-skill-preview]')!;
+  const select=dialog.querySelector<HTMLSelectElement>('[data-preview-move]')!;
+  const c=canvas.getContext('2d',{alpha:false})!;
+  const art=new SpriteAtlas(),kit={main:'#32bba5',shade:'#206270',shorts:'#17223e'};
+  let prior='',start=0,lastFrame=-1;
+  const draw=(now:number)=>{
+    if(!canvas.isConnected||!dialog.open)return;
+    const move=select.value as Skill,clip=clips[move];
+    if(prior!==move){prior=move;start=now;lastFrame=-1;}
+    const frame=motion?Math.min(Math.floor((now-start)*clip.fps/1000)%(clip.frames.length+3),clip.frames.length-1):clip.contact??0;
+    if(frame!==lastFrame){
+      c.fillStyle='#173449';c.fillRect(0,0,164,102);c.fillStyle='#2d5265';c.fillRect(0,89,164,2);
+      c.imageSmoothingEnabled=false;
+      art.draw(c,76,87,82,card.look,kit,'right',move,frame);
+      lastFrame=frame;
+    }
+    requestAnimationFrame(draw);
+  };
   requestAnimationFrame(draw);
 }

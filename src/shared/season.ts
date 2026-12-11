@@ -11,9 +11,17 @@ const calendar:readonly (readonly Fixture[])[]=[
 ];
 export const schedule=calendar.map(round=>round[0]);
 export interface Career {
-  number:number;rounds:Result[][];funds:number;morale:number;fitness:number;facilities:Record<Facility,number>;titles:number;
+  number:number;rounds:Result[][];funds:number;morale:number;fitness:number;facilities:Record<Facility,number>;titles:number;seed?:number;
 }
-export const initialCareer=():Career=>({number:1,rounds:[],funds:550,morale:65,fitness:100,facilities:{training:0,medical:0},titles:0});
+export const initialCareer=(seed=0x2026):Career=>({number:1,rounds:[],funds:550,morale:65,fitness:100,facilities:{training:0,medical:0},titles:0,seed});
+export function fixtureDifficulty(state:Career,round:number){
+  let hash=(state.seed??0x2026)^Math.imul(state.number,0x9e3779b9)^Math.imul(round+1,0x7feb352d);
+  hash=Math.imul(hash^(hash>>>16),0x846ca68b);hash=Math.imul(hash^(hash>>>15),0x7feb352d);
+  const roll=((hash^(hash>>>16))>>>0)/0x100000000;
+  const weights=round<2?[.5,.9,1]:round<4?[.15,.60,.95]:[.05,.25,.75];
+  const tier=weights.findIndex(limit=>roll<limit);
+  return tier<0?4:tier+1;
+}
 export const matchCredit=(score:Score)=>score[0]>score[1]?230:score[0]===score[1]?150:100;
 const limit=(n:number,a:number,b:number)=>Math.max(a,Math.min(b,n));
 export function advanceCareer(state:Career,number:number,round:number,teamScore:Score):Career{

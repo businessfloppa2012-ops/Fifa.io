@@ -12,15 +12,21 @@ export const lessons=[
   {id:'goal',title:'Score a goal',tip:'Aim away from the goalkeeper, charge and release.',drill:'shooting'},
 ] as const;
 export type Lesson=typeof lessons[number];
+export type AcademyPath='full'|'quick';
+export const quickLessons=lessons.filter(lesson=>lesson.id!=='sprint');
 
-export function welcomeView(profile:Profile|null,step:number,progression:string){
+export function welcomeView(profile:Profile|null,path:AcademyPath|undefined,step:number,progression:string){
   const begun=profile?.kickoff?.starter===true;
-  const next=lessons[step];
+  const track=path==='quick'?quickLessons:lessons;
+  const next=track[step];
   return section('Club Kickoff','Build your first team and get ready for matchday.')+progression+`<div class="kickoff-layout">
     <section class="panel kickoff-card"><h2>Training ground</h2><p>Optional practice with temporary players. Your progress saves in this browser.</p>
-    <ol class="lesson-list">${lessons.map((lesson,i)=>`<li class="${i<step?'complete':''}"><span>${i<step?'✓':i+1}</span><div><strong>${lesson.title}</strong><small>${lesson.tip}</small></div>${i<=step?btn(i<step?'Replay':'Start practice','lesson:'+lesson.id,i===step?'primary':'secondary'):''}</li>`).join('')}</ol>
-    ${next?'':`<p class="lesson-finished">Training ground complete</p>`}</section>
-    <aside class="panel kickoff-card"><h2>Starter Squad Pack</h2><p>11 starters, three reserves and ${starterCoins} coins.</p>
+    <div class="row academy-options">${btn(path==='full'?'Full Academy':'Start Academy','academy-path:full',path==='full'?'primary':'secondary')}
+    ${btn('Quick Start','academy-path:quick',path==='quick'?'primary':'secondary')}
+    ${profile&&!begun?btn('Skip for now','skip-academy','glass'):''}</div>
+    ${path?`<ol class="lesson-list">${track.map((lesson,i)=>`<li class="${i<step?'complete':''}"><span>${i<step?'✓':i+1}</span><div><strong>${lesson.title}</strong><small>${lesson.tip}</small></div>${i<=step?btn(i<step?'Replay':'Start practice','lesson:'+lesson.id,i===step?'primary':'secondary'):''}</li>`).join('')}</ol>
+    ${next?'':`<p class="lesson-finished">Training ground complete</p>`}`:''}</section>
+    <aside class="panel kickoff-card" id="starter-squad" tabindex="-1"><h2>Starter Squad Pack</h2><p>11 starters, three reserves and ${starterCoins} coins.</p>
     <div class="starter-illustration">${icon('pack',68)}</div>
     ${profile?(begun?btn('View My Squad','nav:squad','primary','shirt'):btn('Open starter pack','starter','primary','pack')):''}
     ${btn('Kickoff Missions','nav:missions','secondary','target')}</aside></div>`;

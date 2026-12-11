@@ -6,7 +6,7 @@ type Point=readonly [number,number];
 type Ctx=CanvasRenderingContext2D;
 export type Kit={main:string;shade:string;shorts:string};
 export type Facing='left'|'right'|'up'|'down';
-export type Pose='idle'|'walk'|'run'|'sprint'|'jockey'|'pass'|'shot'|'roll'|'rainbow'|'heel'|'header'|'volley'|'bicycle'|'tackle'|'slide'|'ready'|'catch'|'dive'|'balance'|'celebrate'|'stepover'|'roulette'|'elastico'|'dragBack'|'fakeShot'|'croqueta'|'sombrero'|'throw';
+export type Pose='idle'|'walk'|'run'|'sprint'|'jockey'|'pass'|'shot'|'roll'|'rainbow'|'heel'|'header'|'volley'|'bicycle'|'tackle'|'slide'|'ready'|'catch'|'dive'|'diveLow'|'diveHigh'|'parry'|'balance'|'celebrate'|'stepover'|'roulette'|'elastico'|'dragBack'|'fakeShot'|'croqueta'|'sombrero'|'throw';
 type Frame=readonly [Point,Point,Point,Point,number,number];
 export const SPRITE={width:32,height:32,footX:16,footY:26} as const;
 const ink='#182239', white='#fff2d1';
@@ -40,14 +40,18 @@ export const clips:Record<Pose,{fps:number;loop:boolean;contact?:number;frames:r
   tackle:{fps:14,loop:false,contact:1,frames:[idle,[[-4,0],[9,0],[-6,-13],[7,-10],3,-1],idle]},
   ready:{fps:5,loop:true,frames:[[[-4,0],[4,0],[-8,-9],[8,-9],0,-1],[[-4,0],[4,0],[-7,-10],[7,-10],0,-1]]},
   catch:{fps:12,loop:false,contact:1,frames:[idle,[[-4,0],[4,0],[4,-20],[8,-20],1,1],[[-4,0],[4,0],[4,-13],[7,-13],0,0],idle]},
-  dive:{fps:12,loop:false,contact:1,frames:[idle,[[-8,0],[-5,-4],[8,-11],[11,-9],3,1],[[-7,0],[-4,-2],[8,-5],[10,-5],4,-3],idle]},
+  dive:{fps:12,loop:false,contact:2,frames:[idle,[[-5,0],[1,0],[-4,-9],[6,-11],1,-1],[[-8,0],[-2,-4],[7,-12],[9,-14],3,1],[[-8,-3],[-5,-4],[9,-12],[12,-14],5,2],[[-7,-1],[-2,-2],[9,-5],[12,-7],5,-3],[[-4,0],[3,0],[2,-6],[6,-8],2,-2]]},
+  diveLow:{fps:12,loop:false,contact:2,frames:[idle,[[-6,0],[4,0],[-5,-7],[6,-8],1,-2],[[-8,0],[-1,-3],[8,-6],[10,-7],4,-2],[[-8,0],[-5,-3],[10,-6],[13,-8],6,-3],[[-6,0],[-3,-2],[10,-4],[13,-6],5,-3],[[-5,0],[4,0],[1,-5],[6,-7],2,-2]]},
+  diveHigh:{fps:12,loop:false,contact:2,frames:[idle,[[-5,0],[4,-1],[-4,-10],[6,-14],1,-1],[[-7,0],[-3,-4],[6,-20],[8,-22],3,2],[[-8,-3],[-4,-5],[8,-21],[11,-23],4,4],[[-6,-1],[-1,-2],[5,-13],[8,-15],4,0],[[-5,0],[4,0],[1,-7],[6,-8],2,-1]]},
+  parry:{fps:17,loop:false,frames:[[[-7,-2],[-4,-4],[5,-12],[13,-15],5,1],[[-7,-1],[-4,-3],[5,-8],[12,-13],5,-2],[[-6,0],[-2,-2],[4,-5],[10,-6],4,-3],[[-5,0],[3,0],[1,-7],[6,-8],2,-2],idle]},
   balance:{fps:12,loop:false,frames:[[[-6,0],[2,0],[-8,-14],[8,-9],-3,0],[[-2,0],[5,-2],[-7,-10],[8,-13],3,0],idle]},
   celebrate:{fps:9,loop:true,frames:[[[-4,0],[4,0],[-8,-17],[8,-17],0,0],[[-3,-1],[3,-1],[-7,-21],[7,-21],0,4],[[-4,0],[4,0],[-8,-18],[8,-18],0,1]]},
 };
 const actions:Partial<Record<Snapshot['players'][number]['action'],Pose>>={kick:'pass',shot:'shot',roll:'roll',skill:'stepover',rainbow:'rainbow',heel:'heel',
   roulette:'roulette',elastico:'elastico',dragBack:'dragBack',fakeShot:'fakeShot',croqueta:'croqueta',sombrero:'sombrero',
-  throw:'throw',header:'header',volley:'volley',bicycle:'bicycle',tackle:'tackle',slide:'slide',catch:'catch',dive:'dive',parry:'dive',balanceLeft:'balance',balanceRight:'balance',jockey:'jockey',celebrate:'celebrate'};
+  throw:'throw',header:'header',volley:'volley',bicycle:'bicycle',tackle:'tackle',slide:'slide',catch:'catch',dive:'dive',parry:'parry',balanceLeft:'balance',balanceRight:'balance',jockey:'jockey',celebrate:'celebrate'};
 export function poseFor(p:Snapshot['players'][number]):Pose{
+  if(p.action==='dive'&&p.dive?.height!==undefined)return p.dive.height>.34?'diveHigh':p.dive.height<-.34?'diveLow':'dive';
   if(actions[p.action])return actions[p.action]!;
   const speed=p.vx*p.vx+p.vy*p.vy;
   return speed>4750?'sprint':speed>2304?'run':speed>81?'walk':p.role==='GK'?'ready':'idle';

@@ -1,10 +1,11 @@
-import {FIELD,clamp,getClub} from '../shared/match.ts';
+import {BALL_RADIUS,FIELD,clamp,getClub} from '../shared/match.ts';
 import type {Input,Snapshot,Side} from '../shared/match.ts';
 import {byId} from '../shared/roster.ts';
 import {featuredByCard,featuredCards} from '../shared/featured.ts';
 import {clips,facing,poseFor,SpriteAtlas} from './sprites.ts';
 import {FootballerSprites,clubKit,nationalKit} from './footballer-art.ts';
 import type {Kit,Pose} from './sprites.ts';
+import {divePose,keeperVolumes} from '../shared/keeper.ts';
 export {portrait} from './sprites.ts';
 
 type Player=Snapshot['players'][number];
@@ -104,9 +105,12 @@ export class Pitch {
   private officialArt=new Image();
   private referee={x:FIELD.w/2-85,y:FIELD.h/2+70};
   private lastTick=-1;
+  private debugKeeper=false;
+  private previousBall?:Snapshot['ball'];
   constructor(canvas:HTMLCanvasElement,radar:HTMLCanvasElement){
     this.canvas=canvas;this.radar=radar;this.c=canvas.getContext('2d',{alpha:false})!;
     this.officialArt.src='/art/referees.png';
+    this.debugKeeper=['localhost','127.0.0.1','[::1]'].includes(location.hostname)&&new URLSearchParams(location.search).has('keeper');
   }
   private x(x:number){return Math.round(this.centerX+(x-this.cameraX)*this.scale);}
   private y(y:number){return Math.round(this.centerY+(y-this.cameraY)*this.depthScale);}
@@ -171,11 +175,14 @@ export class Pitch {
       if(status?.pose!==pose||status.windup!==charged){status={pose,tick:s.tick,windup:charged};this.actors[p.id]=status;}
       const time=Math.floor((clip.loop?s.tick+p.id*7:Math.max(0,s.tick-status.tick))*clip.fps/60);
       const contact=pose==='rainbow'||pose==='heel'||pose==='sombrero'?0:clip.contact??0;
-      const frame=charged?0:v.motion?(clip.loop?time%clip.frames.length:Math.min(time+contact,clip.frames.length-1)):Math.min(clip.contact??0,clip.frames.length-1);
+      const frame=charged?0:p.action==='dive'&&p.dive&&v.motion?divePose(s.tick-p.dive.at):
+        v.motion?(clip.loop?time%clip.frames.length:Math.min(time+contact,clip.frames.length-1)):Math.min(clip.contact??0,clip.frames.length-1);
       fill(c,selected?'#ffd978':'#143d40aa',x-4,y+1,9,2);
       const individual=featured&&card?.id===featured.id?featuredKit:undefined;
-      const kit=individual??(p.role==='GK'?this.keeperKits[p.team]:colors[p.team]),dir=facing(p.dx,p.dy);
-      if(pose==='throw'||!this.footballers.draw(c,card,kit,dir,x,y,size,pose,frame,ball.owner===p.id,Boolean(individual&&useNational),p.action==='parry'))
+      const kit=individual??(p.role==='GK'?this.keeperKits[p.team]:colors[p.team]);
+      const keeperAction=p.action==='dive'||p.action==='parry';
+      const dir=keeperAction&&p.dive?.direction?p.dive.direction<0?'left':'right':facing(p.dx,p.dy);
+      if(pose==='throw'||keeperAction||!this.footballers.draw(c,card,kit,dir,x,y,size,pose,frame,ball.owner===p.id,Boolean(individual&&useNational)))
         this.atlas.draw(c,x,y,size,card?.look??0,kit,dir,pose,frame,featuredByCard.get(p.card),p.role==='GK',card?.foot,card?.number);
       if(selected){
         const ring=Math.max(5,Math.round(size*.23));
@@ -199,6 +206,25 @@ export class Pitch {
       }
     }
     if(s.tick-this.radarTick>=(v.quality==='Low'?8:4)||this.radarTick<0){drawRadar(this.radar,s,v.contrast);this.radarTick=s.tick;}
+    if(this.debugKeeper)this.drawKeeperDebug(s);
+  }
+  private drawKeeperDebug(s:Snapshot){
+    const c=this.c,ball=s.ball,old=this.previousBall;
+    c.save();c.lineWidth=1;
+    const height=(z:number)=>z*this.scale*.73;
+    for(const p of [s.players[0],s.players[11]])if(p&&!p.out){
+      for(const volume of keeperVolumes(p,s.tick)){
+        c.strokeStyle=volume.kind==='glove'?'#ffd164':'#76edff';
+        c.beginPath();c.ellipse(this.x(volume.center.x),this.y(volume.center.y)-height(volume.center.z),
+          Math.max(1,volume.size.x*this.scale),Math.max(1,volume.size.y*this.depthScale),0,0,Math.PI*2);c.stroke();
+      }
+    }
+    const bx=this.x(ball.x),by=this.y(ball.y)-height(ball.z);
+    c.strokeStyle='#f8efff';c.beginPath();
+    if(old){c.moveTo(this.x(old.x),this.y(old.y)-height(old.z));c.lineTo(bx,by);}
+    c.moveTo(bx+BALL_RADIUS*this.scale,by);c.arc(bx,by,BALL_RADIUS*this.scale,0,Math.PI*2);c.stroke();
+    c.font='9px monospace';c.fillStyle='#fff';c.fillText('Tick '+s.tick+' · ball height '+Math.round(ball.z),8,13);
+    c.restore();this.previousBall=ball;
   }
   private drawOfficials(s:Snapshot){
     const art=this.officialArt;
@@ -210,7 +236,7 @@ export class Pitch {
     const decision=s.restart?.kind??s.events.findLast(e=>s.tick-e.tick<84&&e.decision)?.type;
     const card=s.events.findLast(e=>s.tick-e.tick<90&&(e.type==='Red card'||e.type==='Yellow card'))?.type;
     const walking=Math.floor(s.tick/10)%2;
-    const size=Math.max(11,Math.round(this.spriteSize*.75));
+    const size=Math.max(11,Math.round(this.spriteSize*1.13));
     const draw=(row:number,pose:number,x:number,y:number)=>{
       const sx=this.x(x),sy=this.y(y);
       if(sx<-size||sx>this.canvas.width+size||sy<-size||sy>this.canvas.height+size)return;

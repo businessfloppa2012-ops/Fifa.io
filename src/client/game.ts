@@ -54,7 +54,7 @@ export class MatchScreen {
   private sound:Sound;
   private screen:HTMLElement;
   private pitch:Pitch;
-  private touchLayout?:boolean|'penalty';
+  private touchLayout='';
   private diagnostic?:HTMLOutputElement;
   private local?:LocalPresentation;
   private controls:Controls;
@@ -134,11 +134,11 @@ export class MatchScreen {
       ${trainerMarkup}
       <button class="replay-skip btn glass" data-game="skip-replay" hidden>Skip replay</button>
       <div class="touch-controls" ${online?.side===null?'hidden':''}><div class="joystick" aria-label="Virtual movement joystick"><span></span></div>
-      <div class="touch-actions"><button class="touch-dribble" data-control="close">DRIBBLE</button>
+      <div class="touch-actions">
       <button data-slot-control="topLeft" data-control="through">THROUGH</button><button data-slot-control="topRight" data-control="shot">SHOOT</button>
-      <button data-slot-control="bottomLeft" data-control="pass">PASS</button><button data-control="sprintSkill">SPRINT &amp; SKILL</button></div></div>
+      <button data-slot-control="bottomLeft" data-control="pass">PASS</button><button data-slot-control="bottomRight" data-control="sprintSkill">SPRINT &amp; SKILL</button></div></div>
     </div>
-    <footer class="match-footer"><div class="athlete-hud" data-athlete></div><canvas class="radar" width="130" height="70" aria-label="Match radar"></canvas><div class="field-help">${icon('keyboard',17)} <span>${esc([settings.keys.up,settings.keys.left,settings.keys.down,settings.keys.right].map(bindingLabel).join(''))} · ${esc(bindingLabel(settings.keys.pass))} Pass · ${esc(bindingLabel(settings.keys.shot))} Shoot · ${esc(bindingLabel(settings.keys.switch))} Switch</span><span class="field-tactic" data-tactic></span></div></footer>
+    <footer class="match-footer"><div class="athlete-hud" data-athlete></div><canvas class="radar" width="130" height="70" aria-label="Match radar"></canvas><div class="field-help">${icon('keyboard',17)} <span data-key-hints></span><span class="field-tactic" data-tactic></span></div></footer>
     <div class="match-overlay" hidden></div>`;
     document.body.append(this.screen);document.body.classList.add('in-match');
     const surface=this.screen.querySelector<HTMLCanvasElement>('.field-canvas')!;
@@ -463,24 +463,40 @@ export class MatchScreen {
     const state=this.match??this.current;
     const restart=this.current?.restart;
     if(restart)return restart.side!==side;
+    if(this.current?.penaltyLive!==undefined)return this.current.penaltyLive!==side;
     const owner=state?.players[state.ball.owner];
     if(owner)this.possessionSide=owner.team;
     return this.possessionSide!==side;
   }
   private updateTouchLayout(){
     const defending=this.defending(this.side);
-    const penalty=this.current?.restart?.kind==='Penalty'&&defending;
-    const touchLabel=penalty?'penalty':defending;
-    if(this.touchLayout===touchLabel)return;
-    this.touchLayout=touchLabel;
-    const labels=penalty?['press','HOLD LINE','slide','DIVE','switch','SWITCH','DIVE / MOVE']:defending?['press','2ND DEF','slide','SLIDE','switch','SWITCH','SPRINT & TACKLE']:
-      ['through','THROUGH','shot','SHOOT','pass','PASS','SPRINT & SKILL'];
-    for(const [i,slot] of ['topLeft','topRight','bottomLeft'].entries()){
+    const piece=this.current?.restart?.kind;
+    const penalty=piece==='Penalty'||this.current?.penaltyLive!==undefined;
+    const layout=(penalty?'Penalty':piece??'Play')+(defending?' Defense':' Attack');
+    if(this.touchLayout===layout)return;
+    const restartChanged=this.touchLayout&&this.touchLayout.split(' ')[0]!==layout.split(' ')[0];
+    this.touchLayout=layout;
+    if(restartChanged)this.clearControls();
+    type Slot=[HTMLElement['dataset']['control'],string];
+    const openPlay:Slot[]=defending?[['press','2ND DEF'],['slide','SLIDE'],['switch','SWITCH'],['sprintSkill','SPRINT & TACKLE']]:
+      [['through','THROUGH'],['shot','SHOOT'],['pass','PASS'],['sprintSkill','SPRINT & SKILL']];
+    const empty:Slot=[undefined,''];
+    const labels=penalty?[empty,defending?['stand','DIVE']:['shot','TAKE'],empty,empty]:
+      piece?defending?[empty,piece==='Free kick'||piece==='Indirect free kick'||piece==='Offside'?['stand','JUMP']:empty,empty,empty]:
+        [piece==='Corner'||piece==='Free kick'?['cross','CROSS']:empty,piece==='Free kick'?['shot','SHOOT']:empty,
+          ['pass',piece==='Throw-in'?'THROW':'PASS'],empty]:openPlay;
+    for(const [i,slot] of ['topLeft','topRight','bottomLeft','bottomRight'].entries()){
       const b=this.screen.querySelector<HTMLButtonElement>(`[data-slot-control="${slot}"]`)!;
-      b.dataset.control=labels[i*2];b.textContent=labels[i*2+1];
+      const [key,label]=labels[i];
+      if(key)b.dataset.control=key;
+      b.textContent=label;b.hidden=!key;
     }
-    this.screen.querySelector('[data-control="sprintSkill"]')!.textContent=labels[6];
-    this.screen.querySelector('[data-control="close"]')!.textContent=defending?'JOCKEY':'DRIBBLE';
+    const key=(name:keyof Bindings)=>bindingLabel(this.settings.keys[name]);
+    const move=(['up','left','down','right'] as const).map(key).join('')+' Move';
+    const hints=penalty?defending?[move,key('stand')+' Dive',key('pause')+' Pause']:[move,key('shot')+' Take',key('pause')+' Pause']:
+      defending?[move,key('sprint')+' Sprint',key('stand')+' Tackle',key('slide')+' Slide',key('switch')+' Switch']:
+      [move,key('sprint')+' Sprint',key('shot')+' Shoot',key('pass')+' Pass',key('close')+' Dribble'];
+    this.screen.querySelector('[data-key-hints]')!.textContent=hints.join(' · ');
   }
   private interpolate(state:Snapshot,now:number):Snapshot {
     const back=this.prior;

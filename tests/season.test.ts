@@ -38,3 +38,20 @@ test('pixel clip metadata has one stable frame size and valid contact frames',()
   assert.equal(clips.rainbow.contact!/clips.rainbow.fps,12/60);
   assert.equal(clips.heel.contact!/clips.heel.fps,8/60);
 });
+test('seeded fixture difficulty is repeatable and trends up without a scripted ladder',async()=>{
+  const {fixtureDifficulty,initialCareer,schedule}=await import('../src/shared/season.ts');
+  let first=0,last=0,lateEasy=0;
+  const schedules=new Set<string>();
+  for(let seed=0;seed<1000;seed++){
+    const career=initialCareer(seed);
+    const tiers=schedule.map((_,round)=>fixtureDifficulty(career,round));
+    assert.deepEqual(tiers,schedule.map((_,round)=>fixtureDifficulty(JSON.parse(JSON.stringify(career)),round)));
+    assert.ok(Math.max(...tiers.slice(0,2))<=3);
+    first+=tiers[0]+tiers[1];last+=tiers[4]+tiers[5];
+    lateEasy+=tiers.slice(4).filter(tier=>tier===1).length;
+    schedules.add(tiers.join(','));
+  }
+  assert.ok(last>first+1400);
+  assert.ok(lateEasy>40);
+  assert.ok(schedules.size>100);
+});

@@ -38,7 +38,7 @@ export function migrateBindings(raw:Partial<Bindings>|undefined,version:number|u
 }
 
 type Options={active:()=>boolean;defending:(side:number)=>boolean;sensitivity:number;touchSkills:TouchSkills;swapPadKick:boolean};
-type Gesture={action:keyof typeof buttons|'sprintSkill';x:number;y:number;at:number;defending:boolean;el:HTMLElement};
+type Gesture={action:keyof typeof buttons|'sprintSkill';x:number;y:number;at:number;defending:boolean;el:HTMLElement;heldSprint:boolean};
 type PadState={paused:boolean;blocked:boolean;shoulders:number;at:number;stick:boolean;shot?:ShotMode};
 const kickKeys=['shot','pass','through','cross'] as const;
 const actionKeys=(Object.keys(buttons) as (keyof typeof buttons)[]).filter((key):key is Exclude<keyof typeof buttons,'skill'>=>key!=='skill');
@@ -94,8 +94,10 @@ export class Controls {
     },{signal});
     window.addEventListener('mouseup',e=>this.release('Mouse'+e.button),{signal});
     const blockMenu=(e:Event)=>{if(options.active())e.preventDefault();};
-    surface.addEventListener('contextmenu',blockMenu,{signal});
-    root.querySelector('.touch-controls')?.addEventListener('contextmenu',blockMenu,{signal});
+    for(const type of ['contextmenu','selectstart','dragstart']){
+      surface.addEventListener(type,blockMenu,{signal});
+      root.querySelector('.touch-controls')?.addEventListener(type,blockMenu,{signal});
+    }
     window.addEventListener('blur',()=>this.reset(),{signal});
     document.addEventListener('visibilitychange',()=>{if(document.hidden)this.reset();},{signal});
     matchMedia('(orientation: landscape)').addEventListener('change',()=>this.reset(),{signal});
@@ -105,8 +107,8 @@ export class Controls {
         if(!options.active()||e.pointerType==='mouse'&&e.button!==0)return;
         e.preventDefault();b.setPointerCapture(e.pointerId);
         const action=b.dataset.control as Gesture['action'];
-        this.touch.set(e.pointerId,{action,x:e.clientX,y:e.clientY,at:performance.now(),defending:options.defending(0),el:b});
-        if(action==='switch'||action==='slide')this.touchPulse|=buttons[action];
+        this.touch.set(e.pointerId,{action,x:e.clientX,y:e.clientY,at:performance.now(),defending:options.defending(0),el:b,heldSprint:false});
+        if(action==='switch'||action==='slide'||action==='stand')this.touchPulse|=buttons[action];
         b.classList.add('held');
       },{signal});
       b.addEventListener('pointerup',e=>this.finishTouch(e),{signal});
@@ -151,12 +153,13 @@ export class Controls {
     if(!gesture)return;
     this.touch.delete(e.pointerId);
     if(!Array.from(this.touch.values()).some(t=>t.el===gesture.el))gesture.el.classList.remove('held');
-    if(gesture.defending!==this.options.defending(0))return;
+    if(gesture.defending!==this.options.defending(0)&&gesture.action!=='sprintSkill')return;
     const dx=e.clientX-gesture.x,dy=e.clientY-gesture.y;
     const direction=Math.hypot(dx,dy)>25?(Math.abs(dx)>Math.abs(dy)?dx>0?'right':'left':dy>0?'down':'up'):undefined;
-    const quick=performance.now()-gesture.at<185;
+    const quick=performance.now()-gesture.at<=180;
     if(gesture.action==='sprintSkill'){
-      if(gesture.defending){if(quick&&!direction)this.touchPulse|=buttons.pass;}
+      if(gesture.heldSprint||gesture.defending!==this.options.defending(0))return;
+      if(gesture.defending){if(quick&&!direction)this.touchPulse|=buttons.stand;}
       else if(direction)this.queuedSkill=this.options.touchSkills[direction];
       else if(quick)this.queuedSkill=this.options.touchSkills.tap;
     }else if(gesture.action==='press'&&direction==='down'){
@@ -203,14 +206,14 @@ export class Controls {
       skill=skillKeys.find(key=>tapped(this.map[key]));
       const defending=this.options.defending(side);
       for(const [id,gesture] of this.touch){
-        if(gesture.defending!==defending){
+        if(gesture.action!=='sprintSkill'&&gesture.defending!==defending){
           this.touch.delete(id);
           gesture.el.classList.remove('held');
           continue;
         }
         if(gesture.action==='sprintSkill'){
-          if(performance.now()-gesture.at>=185)bits|=buttons.sprint|(defending?buttons.press:0);
-        }else if(gesture.action!=='switch'&&gesture.action!=='slide')bits|=buttons[gesture.action];
+          if(performance.now()-gesture.at>180){gesture.heldSprint=true;bits|=buttons.sprint|(defending?buttons.press:0);}
+        }else if(gesture.action!=='switch'&&gesture.action!=='slide'&&gesture.action!=='stand')bits|=buttons[gesture.action];
       }
       bits|=this.touchPulse;this.touchPulse=0;
       if(defending&&performance.now()<this.touchRushUntil)bits|=buttons.rush;

@@ -262,6 +262,9 @@ kbd {color:var(--lime);background:#303249;border:1px solid #4a4d6b;border-radius
 #net-indicator {display:flex;align-items:center;gap:4px;font-size:11px;color:#b9fba0}
 .stage {position:relative;overflow:hidden;background:#132337;touch-action:none;isolation:isolate}
 .field-canvas {display:block;width:100%;height:100%;image-rendering:pixelated}
+.match-screen .field-canvas,.match-screen .touch-controls,.match-screen .touch-controls *{
+  touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;-webkit-user-drag:none
+}
 .field-3d,.field-canvas[data-pitch=Broadcast] {image-rendering:auto}
 .broadcast-status {position:absolute;top:9px;left:10px;max-width:34%;padding:6px 8px;border-radius:4px;background:#0c1027e8;color:#eff4f0;font-size:10px;pointer-events:none}
 .broadcast-status:empty {display:none}
@@ -324,12 +327,15 @@ kbd {color:var(--lime);background:#303249;border:1px solid #4a4d6b;border-radius
 .joystick span {width:41%;height:41%;border-radius:50%;border:2px solid #d8fbcca8;background:#76a68fbb;transform:translate(var(--jx,0),var(--jy,0))}
 .touch-actions {right:max(12px,env(safe-area-inset-right));display:grid;grid-template-columns:repeat(2,auto);gap:7px;z-index:2;pointer-events:none}
 .touch-actions button {pointer-events:auto;display:grid;place-items:center;width:max(48px,calc(57px * var(--touch-scale)));height:max(46px,calc(48px * var(--touch-scale)));background:#15223fdc;border:1px solid #d1e2e3a8;border-radius:11px;padding:3px;color:#fff;font:800 max(10px,calc(11px * var(--touch-scale))) var(--title);touch-action:none;user-select:none}
-.touch-actions .touch-dribble {position:absolute;right:calc(100% + 9px);bottom:0;width:max(44px,calc(47px * var(--touch-scale)))}
 .mirrored-touch .joystick{left:auto;right:max(12px,env(safe-area-inset-right))}
 .mirrored-touch .touch-actions{right:auto;left:max(12px,env(safe-area-inset-left))}
-.mirrored-touch .touch-actions .touch-dribble{right:auto;left:calc(100% + 9px)}
 .touch-actions button[data-control=shot] {color:#e0ff9b;border-color:#d0ff72}
 .touch-actions button.held {background:#9ed35c;color:#13212a}
+.touch-actions [hidden]{display:none}
+.touch-actions [data-slot-control=topLeft]{grid-area:1 / 1}
+.touch-actions [data-slot-control=topRight]{grid-area:1 / 2}
+.touch-actions [data-slot-control=bottomLeft]{grid-area:2 / 1}
+.touch-actions [data-slot-control=bottomRight]{grid-area:2 / 2}
 .match-overlay {position:absolute;inset:0;background:#080b17b6;display:grid;place-items:center;z-index:2;padding:10px;backdrop-filter:blur(4px)}
 .match-dialog {width:min(470px,100%);max-height:100%;overflow:auto;background:#191d32;border:1px solid #4a4e71;border-radius:13px;padding:16px}
 .match-dialog h2 {font:850 42px/.88 var(--title);margin:4px 0 9px}

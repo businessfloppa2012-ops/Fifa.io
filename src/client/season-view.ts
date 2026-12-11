@@ -1,5 +1,6 @@
 import {clubs} from '../shared/roster.ts';
-import {careerForm,facilityCosts,leagueTable,schedule} from '../shared/season.ts';
+import {careerForm,facilityCosts,fixtureDifficulty,leagueTable,schedule} from '../shared/season.ts';
+import {difficultyNames} from '../shared/tempo.ts';
 import type {Career,Facility} from '../shared/season.ts';
 import {btn,coins,esc,section} from './ui.ts';
 
@@ -18,14 +19,14 @@ export function standings(c:Career,embedded=false){
 export function nextFixture(c:Career){
   const day=c.rounds.length,fixture=schedule[day];
   if(!fixture)return `<section class="panel next-fixture"><h2>Season complete</h2><p>${leagueTable(c)[0].id===0?'Northstar are champions.':'The final standings are in.'}</p>${btn('Start next season','new-season','primary','play')}</section>`;
-  return `<section class="panel next-fixture"><div class="fixture-heading"><span>SEASON ${c.number}</span><strong>MATCHDAY ${day+1} / ${schedule.length}</strong></div><div class="fixture-clubs"><div>${badge(fixture.home)}<strong>${esc(clubs[fixture.home].name)}</strong></div><span>v</span><div>${badge(fixture.away)}<strong>${esc(clubs[fixture.away].name)}</strong></div></div>${btn('Match preview','setup:season','primary','play')}</section>`;
+  return `<section class="panel next-fixture"><div class="fixture-heading"><span>SEASON ${c.number}</span><strong>MATCHDAY ${day+1} / ${schedule.length}</strong></div><div class="fixture-clubs"><div>${badge(fixture.home)}<strong>${esc(clubs[fixture.home].name)}</strong></div><span>v</span><div>${badge(fixture.away)}<strong>${esc(clubs[fixture.away].name)}</strong></div></div><p>AI difficulty · ${difficultyNames[fixtureDifficulty(c,day)]}</p>${btn('Match preview','setup:season','primary','play')}</section>`;
 }
 export function seasonView(c:Career){
   const games=schedule.map(({home,away},i)=>{
     const rival=home===0?away:home,result=c.rounds[i]?.[0];
     return `<li class="${i===c.rounds.length?'current':''}"><span>MD ${i+1}</span>${badge(rival)}<strong>${home===0?'H':'A'} · ${clubs[rival].short}</strong><small>${result?result.score.join('–'):i===c.rounds.length?'Next':'Scheduled'}</small></li>`;
   }).join('');
-  return section('Season',`Aurora League · Season ${c.number}`,btn('Front office','nav:club','secondary','settings'))+
+  return section('Season',`Aurora League · Season ${c.number}`,`<div class="row">${btn('Standings','nav:standings')}${btn('Front office','nav:club','secondary','settings')}</div>`)+
     `<ol class="fixture-strip" aria-label="Fixture schedule">${games}</ol><div class="career-layout">${nextFixture(c)}${standings(c,true)}</div>${metrics(c)}`;
 }
 export function clubView(c:Career,coinsBalance:number|null){
