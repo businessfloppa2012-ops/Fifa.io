@@ -18,7 +18,7 @@ export type {Gameplay} from './tempo.ts';
 export const FIELD = {w:1260,h:816,mouth:164,bar:35,boxDepth:182,boxHalfWidth:222,sixDepth:60,sixHalfWidth:100,penalty:120,centerRadius:100};
 export const BALL_RADIUS=4;
 export const STEP = 1 / 60;
-export const buttons = {sprint:1,pass:2,shot:4,through:8,cross:16,switch:32,skill:64,press:128,close:256,shield:512,tactics:1024,slide:2048,run:4096,rush:8192};
+export const buttons = {sprint:1,pass:2,shot:4,through:8,cross:16,switch:32,skill:64,press:128,close:256,shield:512,tactics:1024,slide:2048,run:4096,rush:8192,stand:16384};
 export const inputMask=Object.values(buttons).reduce((mask,bit)=>mask|bit,0);
 export type Input = {x:number;y:number;bits:number;seq:number;cancel?:boolean;skill?:Skill;shotMode?:ShotMode;touchKick?:TouchKick;modern?:boolean};
 export const emptyInput:Input = {x:0,y:0,bits:0,seq:0};
@@ -350,7 +350,7 @@ export class Match {
         const moved={x:clamp(player.x+defender.x*58*STEP,5,FIELD.w-5),y:clamp(player.y+defender.y*58*STEP,5,FIELD.h-5)};
         const outsideGoalArea=kind!=='Goal kick'||Math.abs(moved.x-(side?FIELD.w:0))>=FIELD.boxDepth||Math.abs(moved.y-MID.y)>=FIELD.boxHalfWidth;
         if(outsideGoalArea&&dist(moved,spot)>=(kind==='Throw-in'?24:110))Object.assign(player,moved);
-        if((kind==='Free kick'||kind==='Indirect free kick'||kind==='Offside')&&((defender.bits&~this.previous[defense])&(buttons.sprint|buttons.slide))){
+        if((kind==='Free kick'||kind==='Indirect free kick'||kind==='Offside')&&((defender.bits&~this.previous[defense])&(buttons.sprint|buttons.slide|buttons.stand))){
           this.wallJump={player:player.id,until:this.tick+25};this.act(player,'header',.40);
         }
       }
@@ -413,7 +413,7 @@ export class Match {
     if(elapsed>66||this.ball.owner>=0){this.penaltyFlight=undefined;return;}
     const goal=side?FIELD.w:0;
     if(this.human[side]){
-      const dive=Boolean(c.bits&(buttons.sprint|buttons.slide))&&!flight.attempted;
+      const dive=Boolean(c.bits&(buttons.sprint|buttons.slide|buttons.stand))&&!flight.attempted;
       if(dive){
         flight.attempted=true;flight.saveHeight=-c.y;
         keeper.vy=(c.x||0)*(150+keeper.card.attributes.DEF*.78);
@@ -573,9 +573,10 @@ export class Match {
       }
       if (this.players[this.selected[team]]?.out) this.selected[team]=this.closest(team,this.ball)?.id??team*11;
       const p=this.players[this.selected[team]];
+      const before=p.anim;
       this.humanControl(p,c,rising);
-      if (rising || ((c.x || c.y) &&
-        (Math.abs(clamp(p.x+p.vx*STEP,5,FIELD.w-5)-p.x)+Math.abs(clamp(p.y+p.vy*STEP,5,FIELD.h-5)-p.y)>.25))) this.activeTicks[team]++;
+      if(p.anim>before||((c.x||c.y)&&
+        (Math.abs(clamp(p.x+p.vx*STEP,5,FIELD.w-5)-p.x)+Math.abs(clamp(p.y+p.vy*STEP,5,FIELD.h-5)-p.y)>.25)))this.activeTicks[team]++;
     }
     const carrier=this.players[this.ball.owner];
     this.pressers=[this.assignPress(0,carrier),this.assignPress(1,carrier)];
@@ -639,7 +640,7 @@ export class Match {
     }
     if (!carrying) {
       this.cancelInput(side);
-      if (rising & (buttons.pass|buttons.shot|buttons.slide|(c.modern?0:buttons.skill))) {
+      if (rising & (buttons.pass|buttons.shot|buttons.slide|buttons.stand|(c.modern?0:buttons.skill))) {
         const sliding=Boolean(rising&(c.modern?buttons.slide:buttons.shot|buttons.skill|buttons.slide));
         const ball=this.ball;
         if(ball.owner<0&&ball.z>6&&ball.z<33&&dist(p,ball)<24&&rising&buttons.shot&&p.cooldown<=0){
@@ -654,7 +655,7 @@ export class Match {
         if(rising&buttons.shot&&this.ball.owner<0&&this.ball.z<=6&&dist(p,this.ball)<20&&p.cooldown<=0&&c.modern){
           this.acquire(p);
           this.strike(p,'low',.48,c);
-        }else if(!c.modern||rival&&(rising&(buttons.pass|buttons.slide)))this.tackle(p,sliding,true,jockey);
+        }else if(!c.modern||rival&&(rising&(buttons.pass|buttons.slide|buttons.stand)))this.tackle(p,sliding,true,jockey);
       }
       return;
     }

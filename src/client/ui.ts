@@ -30,8 +30,8 @@ const paths:Record<string,string>={
 export function icon(name:string,size=20) {return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name]??paths.info}</svg>`;}
 export function esc(v:unknown) {return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));}
 export const nav = [
- {group:'MATCHDAY',items:[['home','Home','home'],['play','Play','play'],['season','Season','target'],['standings','Standings','trophy'],['online','Online','globe'],['academy','Football Academy','info']]},
- {group:'MY CLUB',items:[['squad','My Squad','squad'],['collection','Roster','cards'],['recruit','Recruitment','search'],['club','Front office','settings'],['packs','Packs','pack'],['objectives','Objectives','target'],['shop','Stadiums','shop']]},
+ {group:'MATCHDAY',items:[['home','Home','home'],['play','Play','play'],['season','Season','target'],['standings','Standings','trophy'],['online','Online','globe'],['academy','Football Academy','info'],['welcome','Club Kickoff','flag']]},
+ {group:'MY CLUB',items:[['squad','My Squad','squad'],['collection','Roster','cards'],['recruit','Recruitment','search'],['club','Front office','settings'],['packs','Packs','pack'],['draft','Draft Hub','cards'],['objectives','Objectives','target'],['shop','Stadiums','shop']]},
  {group:'SYSTEM',items:[['profile','Profile','user'],['leaderboard','Leaderboards','trophy'],['settings','Settings','settings'],['credits','Credits','info']]},
 ];
 export function coins(n:number) {return new Intl.NumberFormat('en-US').format(n);}
@@ -91,4 +91,11 @@ export function modes(heroOnly?:boolean) {
 }
 export function mode(id:string,name:string,details:string,i:string,color:string,action:string){
   return `<button class="mode-card ${color} mode-${id}" data-act="${action}"><div class="mode-lines" aria-hidden="true"></div><span class="mode-icon">${icon(i,24)}</span><span class="mode-name">${name}</span><span class="mode-text">${details}</span><span class="mode-arrow">${icon('arrow',18)}</span></button>`;
+}
+export function requestId(){
+  const bytes=crypto.getRandomValues(new Uint8Array(16));
+  bytes[6]=(bytes[6]&0x0f)|0x40;
+  bytes[8]=(bytes[8]&0x3f)|0x80;
+  const hex=Array.from(bytes,byte=>byte.toString(16).padStart(2,'0')).join('');
+  return [hex.slice(0,8),hex.slice(8,12),hex.slice(12,16),hex.slice(16,20),hex.slice(20)].join('-');
 }

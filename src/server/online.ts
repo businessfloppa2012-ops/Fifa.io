@@ -116,6 +116,8 @@ export function installOnline(io:Server,store:Store|undefined,resolve:(cookie:st
       if(mode!=='private'&&mode!=='casual'&&mode!=='ranked'&&mode!=='solo')return {error:'Choose a game mode.'};
       if(mode==='solo'&&!actor)return {error:'Sign in first to earn match rewards.'};
       if(mode==='ranked'&&(!actor||actor.username.startsWith('Guest-')))return {error:'Create an account to enter ranked matchmaking.'};
+      if((mode==='solo'||mode==='ranked')&&actor&&store&&!await store.lineupReady(actor.id))
+        return {error:'Open the Starter Squad Pack and set your lineup first.'};
       const sheet=actor&&store ? await store.sheet(actor.id):defaultSheet;
       if(!socket.connected)return;
       const seat=newSeat(socket,actor,sheet);

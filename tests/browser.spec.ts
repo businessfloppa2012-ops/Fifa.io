@@ -41,9 +41,9 @@ test('clubhouse starts a live practice pitch, charges a shot, pauses and exits',
   await expect.poll(async()=>(await state(page)).selected).toBe(before.owner);
   const bounds=(await pitch.boundingBox())!;
   await page.mouse.move(bounds.x+bounds.width*.5,bounds.y+bounds.height*.5);
-  await page.keyboard.down('KeyQ');await page.keyboard.down('ShiftLeft');await page.mouse.down();
+  await page.keyboard.down('KeyQ');await page.keyboard.down('KeyC');await page.mouse.down();
   await expect.poll(async()=>(await state(page)).charge).toBe('power');
-  await page.keyboard.up('KeyQ');await page.keyboard.up('ShiftLeft');
+  await page.keyboard.up('KeyQ');await page.keyboard.up('KeyC');
   await expect.poll(async()=>parseFloat((await page.locator('.meter.power span').getAttribute('style'))?.split(':')[1]??'0')).toBeGreaterThan(20);
   await page.keyboard.press('KeyP');await expect(page.getByRole('heading',{name:'Match paused'})).toBeVisible();
   await page.mouse.up();
@@ -107,6 +107,22 @@ test('Academy changes its rule preview and runs a playable penalty and event tim
   await page.getByRole('button',{name:'Match events',exact:true}).click();
   await expect(page.locator('.match-events')).toContainText('Penalty taken');
 });
+test('offline Auto Play waits ten simulation seconds and yields to movement',async({page,browserName})=>{
+  test.skip(browserName!=='chromium','Auto Play timing is covered once');
+  await page.addInitScript(()=>localStorage.setItem('football-settings',JSON.stringify({autoPlay:true})));
+  await page.goto('/?controls=1');
+  await page.getByRole('button',{name:'Play Kickoff',exact:true}).click();
+  await page.getByRole('button',{name:'Start match'}).click();
+  await expect.poll(async()=>(await state(page)).phase).toBe('In play');
+  const tick=async()=>(await state(page) as Diagnostics&{tick:number}).tick;
+  await expect.poll(tick,{timeout:18000}).toBeGreaterThan(570);
+  await expect(page.locator('[data-auto-status]')).toBeHidden();
+  await expect(page.locator('[data-auto-status]')).toBeVisible({timeout:16000});
+  expect(await tick()).toBeGreaterThanOrEqual(650);
+  await page.keyboard.down('KeyW');
+  await expect(page.locator('[data-auto-status]')).toBeHidden();
+  await page.keyboard.up('KeyW');
+});
 test('desktop, phone and tablet widths stay inside the viewport',async({page},info)=>{
   await page.goto('/');
   await page.evaluate(()=>document.fonts.ready);
@@ -144,7 +160,7 @@ test('landscape touch uses the joystick and holds a shot simultaneously',async({
     el.dispatchEvent(new PointerEvent('pointerup',{pointerId:32,pointerType:'touch',bubbles:true,clientX:r.x+r.width*.79,clientY:r.y+r.height*.62}));
   });
   await expect.poll(async()=>(await state(page)).shots).toBe(1);
-  await expect(shoot).not.toHaveClass(/held/);
+  await expect(page.locator('[data-slot-control="topRight"]')).not.toHaveClass(/held/);
   await page.setViewportSize({width:390,height:844});
   const primary=page.locator('[data-slot-control="topRight"]');
   await expect(joystick).toBeVisible();await expect(primary).toBeVisible();
@@ -216,39 +232,57 @@ test('a standard gamepad controls movement, charges a finesse shot and pauses',a
 });
 test('browser club keeps earned cards and the selected formation when the server has no account database',async({page,browserName})=>{
   test.skip(browserName!=='chromium','Browser store persistence is covered once');
+  const errors:string[]=[];
+  page.on('pageerror',error=>errors.push(error.message));
   await page.route('**/api/capabilities',route=>route.fulfill({json:{online:true,progression:false,ranked:false,version:'test'}}));
   await page.goto('/');
   await page.getByRole('button',{name:'Guest Club profile'}).click();
   await page.getByRole('button',{name:'Create local club'}).click();
-  await page.getByRole('button',{name:'Packs',exact:true}).click();
-  await page.getByRole('button',{name:'750',exact:true}).click();
-  await page.getByRole('button',{name:'Open pack'}).click();
-  await expect(page.locator('.reveal-grid .player-card')).toHaveCount(3);
-  await page.getByRole('button',{name:'Done'}).click();
-  await page.getByRole('button',{name:'My Squad',exact:true}).click();
+  await expect(page.getByRole('button',{name:'Club coins'})).toHaveText('0');
+  await page.getByRole('button',{name:'Open starter pack'}).click();
+  await expect(page.locator('.reveal-grid .player-card')).toHaveCount(14);
+  await expect.poll(()=>page.locator('[data-walkout]').evaluate((canvas:HTMLCanvasElement)=>
+    canvas.getContext('2d')!.getImageData(0,0,canvas.width,canvas.height).data.some((value,i)=>i%4===3&&value>0))).toBe(true);
+  await page.getByRole('button',{name:'Build Team'}).click();
   await page.getByLabel('Formation',{exact:true}).selectOption('4-2-4');
   await page.getByRole('button',{name:'Save squad'}).click();
   await page.reload();
-  await expect(page.getByRole('button',{name:'Club coins'})).toHaveText('4,250');
+  await expect(page.getByRole('button',{name:'Club coins'})).toHaveText('500');
   await page.getByRole('button',{name:'My Squad',exact:true}).click();
   await expect(page.getByLabel('Formation',{exact:true})).toHaveValue('4-2-4');
   await expect(page.locator('.squad-slot')).toHaveCount(11);
+  expect(errors).toEqual([]);
 });
-test('a guest can open a pack, see cards and restore the collection after reload',async({page})=>{
+test('new guest collects a legal XI and reserves exactly once',async({page})=>{
   await page.goto('/');
   await page.getByRole('button',{name:'Guest Club profile'}).click();
   await page.getByRole('button',{name:'Create guest club'}).click();
-  await expect(page.getByRole('button',{name:'Club coins'})).toHaveText('5,000');
-  await page.getByRole('button',{name:'Packs',exact:true}).click();
-  await page.getByRole('button',{name:'750',exact:true}).click();
-  await page.getByRole('button',{name:'Open pack'}).click();
-  await expect(page.getByRole('heading',{name:'Pack opened'})).toBeVisible();
-  await expect(page.locator('.reveal-grid .player-card')).toHaveCount(3);
-  await page.getByRole('button',{name:'Done'}).click();
+  await expect(page.getByRole('button',{name:'Club coins'})).toHaveText('0');
+  await page.getByRole('button',{name:'Open starter pack'}).click();
+  await expect(page.locator('.reveal-grid .player-card')).toHaveCount(14);
+  await page.getByRole('button',{name:'Build Team'}).click();
+  await expect(page.locator('.squad-slot')).toHaveCount(11);
+  await expect(page.locator('.squad-reserves .player-card')).toHaveCount(3);
   await page.reload();
-  await expect(page.getByRole('button',{name:'Club coins'})).toHaveText('4,250');
-  await page.getByRole('button',{name:'Roster',exact:true}).click();
-  await expect(page.locator('.player-card')).not.toHaveCount(0);
+  await expect(page.getByRole('button',{name:'Club coins'})).toHaveText('500');
+  await page.getByRole('navigation',{name:'Main menu'}).getByRole('button',{name:'Club Kickoff',exact:true}).click();
+  await expect(page.getByRole('button',{name:'Open starter pack'})).toHaveCount(0);
+});
+test('the movement lesson completes after real input and resumes at sprint after reload',async({page,browserName})=>{
+  test.skip(browserName!=='chromium','Training progression is covered once');
+  await page.goto('/?controls=1');
+  await page.getByRole('navigation',{name:'Main menu'}).getByRole('button',{name:'Club Kickoff',exact:true}).click();
+  await page.getByRole('button',{name:'Start practice',exact:true}).click();
+  await expect(page.locator('.lesson-guide')).toContainText('Find space');
+  await page.keyboard.down('KeyS');
+  await expect(page.getByRole('heading',{name:'Lesson complete'})).toBeVisible();
+  await page.keyboard.up('KeyS');
+  await page.getByRole('button',{name:'Continue',exact:true}).click();
+  await page.reload();
+  await page.getByRole('navigation',{name:'Main menu'}).getByRole('button',{name:'Club Kickoff',exact:true}).click();
+  await page.getByRole('button',{name:'Start practice',exact:true}).click();
+  await expect(page.locator('.lesson-guide')).toContainText('Break into a sprint');
+  await expect(page.locator('.lesson-guide')).toContainText('Hold Shift');
 });
 test('two isolated browsers join a private room, synchronize, spectate, and resume a seat',async({browser})=>{
   const [a,b,c]=await Promise.all([browser.newContext(),browser.newContext(),browser.newContext()]);
@@ -309,7 +343,8 @@ test('a complete server-run club match grants XP and records the score',async({p
   await page.goto('/');
   await page.getByRole('button',{name:'Guest Club profile'}).click();
   await page.getByRole('button',{name:'Create guest club'}).click();
-  await page.getByRole('button',{name:'My Squad',exact:true}).click();
+  await page.getByRole('button',{name:'Open starter pack'}).click();
+  await page.getByRole('button',{name:'Build Team'}).click();
   await page.getByRole('button',{name:'Play for Club'}).click();
   await page.getByLabel('Match length').selectOption('30');
   await page.getByRole('button',{name:'Start match'}).click();
@@ -327,6 +362,19 @@ test('a complete server-run club match grants XP and records the score',async({p
   await page.getByRole('button',{name:'Return to clubhouse'}).click();
   await page.getByRole('button',{name:/Guest Club Level/}).click();
   await expect(page.getByRole('cell',{name:'Play for Club',exact:true})).toBeVisible();
+  await page.getByRole('navigation',{name:'Clubhouse tabs'}).getByRole('button',{name:'Events',exact:true}).click();
+  await page.locator('#kickoff-match').getByRole('button',{name:'Claim',exact:true}).click();
+  await expect(page.getByRole('button',{name:'Draft vouchers'})).toHaveText('1');
+  await page.getByRole('button',{name:'Draft vouchers'}).click();
+  await page.getByRole('button',{name:'Draft · 1 voucher'}).click();
+  await page.getByRole('button',{name:'Confirm draft'}).click();
+  await expect(page.getByRole('heading',{name:'Draft complete'})).toBeVisible();
+  await page.getByRole('button',{name:'Done',exact:true}).click();
+  await expect(page.getByRole('button',{name:'Draft vouchers'})).toHaveText('0');
+  await page.getByRole('navigation',{name:'Clubhouse tabs'}).getByRole('button',{name:'Store',exact:true}).click();
+  await page.getByRole('button',{name:'1,000',exact:true}).click();
+  await page.getByRole('button',{name:'Open pack',exact:true}).click();
+  await expect(page.locator('.reveal-grid .player-card')).toHaveCount(1);
 });
 test('Retro League plays on Canvas 2D with WebGL disabled and assets present',async({page,browserName})=>{
   test.skip(browserName!=='chromium','Canvas dependency smoke check');

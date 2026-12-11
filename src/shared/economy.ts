@@ -1,18 +1,29 @@
 import {rarities,roster} from './roster.ts';
 import type {Rarity} from './roster.ts';
 import type {Development} from './development.ts';
-export const packs = [
+import {ratedPositions,ratingBucket} from './kickoff.ts';
+import type {Kickoff} from './kickoff.ts';
+import type {Position} from './roster.ts';
+const legacyPacks = [
   {id:'touchline',name:'Touchline Pack',price:750,count:3,theme:'teal', odds:[36,48,14,2,0,0,0,0]},
   {id:'floodlight',name:'Floodlight Pack',price:1500,count:3,theme:'purple',odds:[0,46,39,13,1.8,.2,0,0]},
   {id:'night',name:'Night League Pack',price:3000,count:3,theme:'gold',odds:[0,0,58,31,9,1.6,0,.4]},
 ] as const;
-export type Pack = typeof packs[number];
+export type Pack={id:string;name:string;price:number;count:number;theme:string;odds:readonly number[];band?:boolean;position?:Position};
+const baseOdds=[58,28,11,2.7,.3] as const;
+export const packs:readonly Pack[]=[
+  {id:'standard',name:'Standard Pack',price:1000,count:1,theme:'teal',odds:baseOdds,band:true},
+  {id:'triple',name:'Triple Pack',price:2700,count:3,theme:'purple',odds:baseOdds,band:true},
+  {id:'builder',name:'Club Builder',price:4500,count:5,theme:'gold',odds:baseOdds,band:true},
+  ...ratedPositions.map(position=>({id:'position-'+position.toLowerCase(),name:position+' Pack',price:1500,count:1,theme:'teal',odds:baseOdds,band:true,position})),
+];
+export const packById=(id:string)=>[...packs,...legacyPacks].find(pack=>pack.id===id) as Pack|undefined;
 export const packBuckets = rarities.map(tier=>roster.filter(c=>c.rarity===tier&&c.art));
 export function draw(pack:Pack, random:(max:number)=>number) {
   return Array.from({length:pack.count},()=>{
     let roll=random(10000);
     const tier=pack.odds.findIndex(odds=>(roll-=Math.round(odds*100))<0);
-    const pool=packBuckets[tier];
+    const pool=pack.band?ratingBucket(tier,pack.position):packBuckets[tier];
     if(!pool?.length)throw new Error('Pack rarity has no candidates');
     return pool[random(pool.length)].id;
   });
@@ -28,6 +39,8 @@ export interface History {id:string;mode:string;for:number;against:number;coins:
 export interface Profile {
   username:string;guest:boolean;coins:number;xp:number;rating:number;best:number; inventory:Record<string,number>;
   development:Record<string,Development>;
+  kickoff?:Kickoff;
+  rankPoints?:number;
   squad:{name:string;formation:import('./roster.ts').Formation;tactic:import('./roster.ts').Tactic;ids:string[]};
   claims:string[];history:History[];played:number;wins:number;draws:number;goals:number;against:number;collected:number;
 }

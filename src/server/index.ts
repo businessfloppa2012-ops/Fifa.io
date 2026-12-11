@@ -106,6 +106,24 @@ for(const kind of ['pack','recruit','exchange'] as const)app.post('/api/'+kind,a
   const result=await db().buy(actor.id,kind,req.body?.item,req.body?.key);
   res.json({...result,profile:await db().profile(actor.id)});
 });
+app.post('/api/rank',async(req,res)=>{
+  const actor=await identity(req);await db().rank(actor.id,req.body?.card,req.body?.expected);
+  res.json({profile:await db().profile(actor.id)});
+});
+app.post('/api/starter-pack',async(req,res)=>{
+  const actor=await identity(req);
+  const result=await db().starterPack(actor.id);
+  res.json({...result,profile:await db().profile(actor.id)});
+});
+app.post('/api/draft',async(req,res)=>{
+  const actor=await identity(req);
+  const result=await db().draft(actor.id,req.body?.item,req.body?.key);
+  res.json({...result,profile:await db().profile(actor.id)});
+});
+app.post('/api/kickoff-reward',async(req,res)=>{
+  const actor=await identity(req);await db().claimKickoff(actor.id,req.body?.item);
+  res.json({profile:await db().profile(actor.id)});
+});
 app.post('/api/objective',async(req,res)=>{
   const actor=await identity(req);await db().claim(actor.id,req.body?.item);res.json({profile:await db().profile(actor.id)});
 });

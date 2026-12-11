@@ -20,7 +20,7 @@ function trainerMessage(s:Snapshot,side:Side,mode:TrainerMode,keys:Bindings,touc
   if(mode==='Defending'||!hasBall){
     if(mode==='Shooting'||mode==='Passing'||mode==='Skills')return '';
     if(other?.team===side)return key('switch','Switch')+' toward the teammate receiving the ball';
-    return (touch?'Tap Sprint & Tackle':key('shield','Jockey')+'  ·  '+key('pass','Tackle'))+' when within reach';
+    return (touch?'Tap Sprint & Tackle':key('shield','Jockey')+'  ·  '+key('stand','Tackle'))+' when within reach';
   }
   if(mode==='Shooting')return key('shot','Hold Shoot')+' to charge. Release to strike.';
   if(mode==='Passing')return key('pass','Hold Pass')+' and aim toward a teammate';

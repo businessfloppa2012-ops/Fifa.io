@@ -4,9 +4,13 @@ import {skillNames} from '../shared/actions.ts';
 import type {ShotMode,Skill,TouchKick} from '../shared/actions.ts';
 
 const skillKeys=['stepover','heel','rainbow','roulette','elastico','roll','dragBack','fakeShot','croqueta','sombrero'] as const;
-export const bindings = {up:'KeyW',down:'KeyS',left:'KeyA',right:'KeyD',sprint:'Space',pass:'Mouse2',shot:'Mouse0',through:'KeyR',cross:'KeyT',
+export const controlsVersion=3;
+const versionTwo={up:'KeyW',down:'KeyS',left:'KeyA',right:'KeyD',sprint:'Space',pass:'Mouse2',shot:'Mouse0',through:'KeyR',cross:'KeyT',
   switch:'Tab',press:'KeyH',close:'KeyQ',shield:'ShiftLeft',slide:'KeyE',run:'KeyY',rush:'KeyU',tactics:'KeyV',pause:'Escape',
   stepover:'Digit1',heel:'Digit2',rainbow:'Digit3',roulette:'Digit4',elastico:'Digit5',roll:'Digit6',dragBack:'Digit7',fakeShot:'Digit8',croqueta:'Digit9',sombrero:'Digit0'};
+export const bindings={...versionTwo,sprint:'ShiftLeft',stand:'Space',shield:'KeyC',run:'KeyV',tactics:'KeyY',
+  finesse:'KeyF',chip:'KeyG',roulette:'Digit2',heel:'Digit4',roll:'Digit5',elastico:'Digit6',
+  fakeShot:'Digit7',croqueta:'Digit8',dragBack:'Digit9'};
 export type Bindings = typeof bindings;
 type Bindable=keyof Bindings;
 
@@ -15,13 +19,15 @@ const previousDefaults:Partial<Record<Bindable,string>> = {pass:'KeyJ',shot:'Key
 export const bindingLabel=(code:string)=>({Mouse0:'M1',Mouse2:'M2',Mouse1:'Middle mouse',ShiftLeft:'Shift',ShiftRight:'Right Shift'}[code]??
   code.replace(/^Key/,'').replace(/^Digit/,''));
 export const bindingName=(key:Bindable)=>skillNames[key as Skill]??({shot:'Shoot',switch:'Switch player',close:'Close dribble',shield:'Shield / jockey',
-  run:'Teammate run',press:'Teammate press',rush:'Goalkeeper rush',slide:'Slide tackle'}[key as string]??key);
+  stand:'Standing tackle / dive',finesse:'Finesse shot',chip:'Chip shot',run:'Teammate run',press:'Teammate press',rush:'Goalkeeper rush',slide:'Slide tackle'}[key as string]??key);
 export function migrateBindings(raw:Partial<Bindings>|undefined,version:number|undefined):Bindings{
   const result={...bindings}, custom=new Set<Bindable>();
   for(const key of Object.keys(bindings) as Bindable[]){
     const oldSkill=(raw as Partial<Bindings>&{skill?:string}|undefined)?.skill;
     const code=raw?.[key]??(key==='stepover'&&oldSkill!=='KeyE'?oldSkill:undefined);
-    if(typeof code!=='string'||!code||version!==2&&code===(previousDefaults[key]??bindings[key]))continue;
+    const oldDefault=versionTwo[key as keyof typeof versionTwo];
+    const priorDefault=version===2?oldDefault:previousDefaults[key]??oldDefault;
+    if(typeof code!=='string'||!code||(version??1)<controlsVersion&&code===priorDefault)continue;
     if(Object.keys(result).some(other=>custom.has(other as Bindable)&&result[other as Bindable]===code))continue;
     const conflict=(Object.keys(result) as Bindable[]).find(other=>other!==key&&result[other]===code);
     if(conflict)result[conflict]=result[key];
@@ -191,7 +197,9 @@ export class Controls {
       y=Number(held(this.map.down,'ArrowDown'))-Number(held(this.map.up,'ArrowUp'));
       if(!x&&!y)({x,y}=this.stick);
       for(const key of actionKeys)if(tapped(this.map[key]))bits|=buttons[key];
-      if(this.map.shield==='ShiftLeft'&&held('ShiftRight'))bits|=buttons.shield;
+      if(this.map.sprint==='ShiftLeft'&&held('ShiftRight'))bits|=buttons.sprint;
+      const dedicated=tapped(this.map.finesse)?'finesse':tapped(this.map.chip)?'chip':undefined;
+      if(dedicated)bits|=buttons.shot;
       skill=skillKeys.find(key=>tapped(this.map[key]));
       const defending=this.options.defending(side);
       for(const [id,gesture] of this.touch){
@@ -209,7 +217,7 @@ export class Controls {
       skill??=this.queuedSkill;this.queuedSkill=undefined;
       if(bits&buttons.shot){
         const close=Boolean(bits&buttons.close),shield=Boolean(bits&buttons.shield);
-        if(!(this.previousBits&buttons.shot))this.shotMode=close&&shield?'power':close?'chip':shield?'finesse':undefined;
+        if(!(this.previousBits&buttons.shot))this.shotMode=dedicated??(close&&shield?'power':close?'chip':shield?'finesse':undefined);
         mode=this.shotMode;
       }
     }else{

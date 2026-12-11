@@ -3,9 +3,16 @@ import type {Attribute,Card} from './roster.ts';
 import type {Side,Snapshot} from './match.ts';
 
 export type Training = Attribute|'foot'|'skills';
-export type Development = {xp:number;boosts:Partial<Record<Training,number>>};
+export type Development = {xp:number;boosts:Partial<Record<Training,number>>;rank?:number};
 export const trainings:Training[]=[...attributes,'foot','skills'];
 export const untrained:Development={xp:0,boosts:{}};
+export const ranks=['Base','Green','Blue','Purple','Red','Gold'] as const;
+export const trainingCap=(rank:number)=>5+rank*5;
+export const trainingLevel=(state:Development)=>Math.min(trainingCap(state.rank??0),Math.floor(state.xp/120));
+export function rankPreview(state:Development){
+  const rank=state.rank??0;
+  return rank<5?{current:rank,next:rank+1,level:trainingLevel(state),required:trainingCap(rank),cost:3+rank*2}:null;
+}
 export function trainingPoints(state:Development){
   return Math.max(0,Math.min(12,Math.floor(state.xp/120))-Object.values(state.boosts).reduce((a,b)=>a+b,0));
 }
@@ -21,7 +28,10 @@ export function developed(card:Card,state?:Development){
   const ratings={...card.attributes};
   for(const key of attributes)ratings[key]=Math.min(99,ratings[key]+(state.boosts[key]??0));
   const improvement=attributes.reduce((sum,key)=>sum+ratings[key]-card.attributes[key],0);
-  return {...card,attributes:ratings,overall:Math.min(99,card.overall+Math.floor(improvement/3)),
+  const rank=state.rank??0;
+  const specialty={GK:'DEF',CB:'DEF',FB:'PAC',CM:'PAS',WG:'DRI',ST:'SHO'} as const;
+  ratings[specialty[card.position]]=Math.min(99,ratings[specialty[card.position]]+rank);
+  return {...card,attributes:ratings,overall:Math.min(99,card.overall+Math.floor(improvement/3)+rank),
     weakFoot:Math.min(5,card.weakFoot+(state.boosts.foot??0)),stars:Math.min(5,card.stars+(state.boosts.skills??0))};
 }
 export function participation(s:Snapshot,side:Side){
